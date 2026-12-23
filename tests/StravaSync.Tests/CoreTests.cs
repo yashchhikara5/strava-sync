@@ -283,3 +283,70 @@ public class AppConfigTests
         Assert.That(AppConfig.RequiredLong("STRAVA_SYNC_TEST_VAR"), Is.EqualTo(63952679L));
     }
 }
+
+
+[TestFixture]
+public class WebhookHandshakeTests
+{
+    [Test]
+    public void Returns_the_challenge_for_a_valid_handshake()
+    {
+        var result = WebhookService.Verify(
+            "subscribe",
+            "verify-me",
+            "challenge-123",
+            "verify-me");
+
+        Assert.That(result.StatusCode, Is.EqualTo(200));
+        Assert.That(result.ContentType, Is.EqualTo("application/json"));
+        Assert.That(result.Body, Does.Contain("challenge-123"));
+    }
+
+    [Test]
+    public void Rejects_a_handshake_with_a_missing_challenge()
+    {
+        var result = WebhookService.Verify(
+            "subscribe",
+            "verify-me",
+            null,
+            "verify-me");
+
+        Assert.That(result.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public void Rejects_a_handshake_with_a_wrong_token()
+    {
+        var result = WebhookService.Verify(
+            "subscribe",
+            "wrong-token",
+            "challenge-123",
+            "verify-me");
+
+        Assert.That(result.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public void Rejects_a_handshake_with_an_empty_expected_token()
+    {
+        var result = WebhookService.Verify(
+            "subscribe",
+            "verify-me",
+            "challenge-123",
+            "");
+
+        Assert.That(result.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public void Rejects_a_handshake_with_the_wrong_mode()
+    {
+        var result = WebhookService.Verify(
+            "unsubscribe",
+            "verify-me",
+            "challenge-123",
+            "verify-me");
+
+        Assert.That(result.StatusCode, Is.EqualTo(403));
+    }
+}
