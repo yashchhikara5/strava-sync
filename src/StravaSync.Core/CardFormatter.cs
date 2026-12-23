@@ -2,9 +2,12 @@ using System.Globalization;
 
 namespace StravaSync.Core;
 
-/// <summary>Turns the stored Strava activities into the two card sentences.</summary>
+/// <summary>Turns the stored Strava activities into card sentences and numeric stats.</summary>
 public static class CardFormatter
 {
+    /// <summary>Number of weeks the portfolio chart shows, including the current week.</summary>
+    public const int ChartWeeks = 12;
+
     /// <summary>Best road efforts. Strava's activity list does not carry PRs, so keep them here.</summary>
     public const string BestEfforts =
         "Best efforts: 5K in 24:15, 10K in 49:19 and a half marathon in 1:46:21.";
@@ -52,11 +55,81 @@ public static class CardFormatter
                 ["fitness"] = fitness,
                 ["runner"] = runner,
             },
+            Stats = new StravaStats
+            {
+                Year = year,
+                StrengthSessions = strengthThisYear.Count,
+                StrengthSeconds = strengthThisYear.Sum(a => a.MovingTimeSeconds),
+                Runs = runs.Count,
+                RunKm = Km(runs.Sum(a => a.DistanceMeters)),
+                RunKmThisYear = Km(runsThisYear.Sum(a => a.DistanceMeters)),
+                Rides = rides.Count,
+                RideKm = Km(rides.Sum(a => a.DistanceMeters)),
+                BestEfforts =
+                [
+                    new BestEffort { Label = "5K", Time = "24:15" },
+                    new BestEffort { Label = "10K", Time = "49:19" },
+                    new BestEffort { Label = "Half", Time = "1:46:21" },
+                ],
+                Weeks = BuildWeeks(runs, rides, strength, utcNow),
+            },
         };
     }
 
+    /// <summary>Counts activities per week for the last <see cref="ChartWeeks"/> weeks, oldest first.</summary>
+    private static List<WeekStat> BuildWeeks(
+        IEnumerable<StravaActivity> runs,
+        IEnumerable<StravaActivity> rides,
+        IEnumerable<StravaActivity> strength,
+        DateTime utcNow)
+    {
+        var thisWeek = StartOfWeek(utcNow.Date);
+        var firstWeek = thisWeek.AddDays(-7 * (ChartWeeks - 1));
+
+        var buckets = new int[ChartWeeks, 3]; // runs, rides, strength
+
+        void Add(IEnumerable<StravaActivity> items, int slot)
+        {
+            foreach (var activity in items)
+            {
+                var index = (StartOfWeek(activity.StartDateLocal.Date) - firstWeek).Days / 7;
+                if (index >= 0 && index < ChartWeeks)
+                {
+                    buckets[index, slot]++;
+                }
+            }
+        }
+
+        Add(runs, 0);
+        Add(rides, 1);
+        Add(strength, 2);
+
+        var weeks = new List<WeekStat>(ChartWeeks);
+        for (var i = 0; i < ChartWeeks; i++)
+        {
+            weeks.Add(new WeekStat
+            {
+                Start = firstWeek.AddDays(i * 7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Runs = buckets[i, 0],
+                Rides = buckets[i, 1],
+                Strength = buckets[i, 2],
+            });
+        }
+
+        return weeks;
+    }
+
+    private static DateTime StartOfWeek(DateTime date)
+    {
+        var offset = ((int)date.DayOfWeek + 6) % 7; // Monday = 0
+        return date.Date.AddDays(-offset);
+    }
+
+    private static double Km(double metres) =>
+        Math.Round(metres / 1000.0, 1, MidpointRounding.AwayFromZero);
+
     public static string FormatKm(double metres) =>
-        (Math.Round(metres / 1000.0, 1, MidpointRounding.AwayFromZero)).ToString("0.0", CultureInfo.InvariantCulture);
+        Km(metres).ToString("0.0", CultureInfo.InvariantCulture);
 
     public static string FormatDuration(double seconds)
     {

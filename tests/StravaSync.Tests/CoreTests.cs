@@ -83,6 +83,40 @@ public class CardFormatterTests
         Assert.That(json, Does.Contain("\"updated_at\": \"2026-12-23T10:30:00Z\""));
         Assert.That(json, Does.Contain("\"source\": \"strava\""));
         Assert.That(json, Does.Contain("\"cards\": {"));
+        Assert.That(json, Does.Contain("\"stats\": {"));
+    }
+
+    [Test]
+    public void Builds_stats_for_the_counters_and_the_chart()
+    {
+        var stats = CardFormatter.Build(Activities(), 2026, Now).Stats!;
+
+        Assert.That(stats.Year, Is.EqualTo(2026));
+        Assert.That(stats.StrengthSessions, Is.EqualTo(2));
+        Assert.That(stats.StrengthSeconds, Is.EqualTo(6343));
+        Assert.That(stats.Runs, Is.EqualTo(4));
+        Assert.That(stats.RunKm, Is.EqualTo(26.0));
+        Assert.That(stats.RunKmThisYear, Is.EqualTo(23.0));
+        Assert.That(stats.Rides, Is.EqualTo(2));
+        Assert.That(stats.RideKm, Is.EqualTo(75.3));
+        Assert.That(stats.BestEfforts.Select(e => e.Label), Is.EqualTo(new[] { "5K", "10K", "Half" }));
+        Assert.That(stats.BestEfforts[0].Time, Is.EqualTo("24:15"));
+    }
+
+    [Test]
+    public void Chart_has_twelve_weeks_oldest_first_starting_on_monday()
+    {
+        var weeks = CardFormatter.Build(Activities(), 2026, Now).Stats!.Weeks;
+
+        Assert.That(weeks, Has.Count.EqualTo(12));
+        Assert.That(weeks[0].Start, Is.EqualTo("2026-10-05"));
+        Assert.That(weeks[11].Start, Is.EqualTo("2026-12-21"));
+        Assert.That(weeks[10].Runs, Is.EqualTo(1)); // 15 Dec run
+        Assert.That(weeks[10].Strength, Is.EqualTo(2)); // 18 and 20 Dec gym
+        Assert.That(weeks[4].Runs, Is.EqualTo(1)); // 2 Nov run
+        Assert.That(weeks[4].Rides, Is.EqualTo(0));
+        Assert.That(weeks.Sum(w => w.Runs), Is.EqualTo(2));
+        Assert.That(weeks.Sum(w => w.Rides), Is.EqualTo(0));
     }
 }
 
