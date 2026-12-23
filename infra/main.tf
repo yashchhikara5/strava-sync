@@ -53,28 +53,19 @@ resource "aws_sqs_queue" "events" {
 # Secrets in SSM Parameter Store
 # ---------------------------------------------------------------------------
 
-resource "aws_ssm_parameter" "client_id" {
-  name  = "/strava-sync/client-id"
-  type  = "SecureString"
-  value = var.strava_client_id
+data "aws_ssm_parameter" "client_id" {
+  name = "/strava-sync/client-id"
 }
 
-resource "aws_ssm_parameter" "client_secret" {
-  name  = "/strava-sync/client-secret"
-  type  = "SecureString"
-  value = var.strava_client_secret
+data "aws_ssm_parameter" "client_secret" {
+  name = "/strava-sync/client-secret"
 }
 
 # Strava rotates the refresh token on every refresh. The worker writes the new
-# value back, so Terraform must not overwrite it on later applies.
-resource "aws_ssm_parameter" "refresh_token" {
-  name  = "/strava-sync/refresh-token"
-  type  = "SecureString"
-  value = var.strava_refresh_token
-
-  lifecycle {
-    ignore_changes = [value]
-  }
+# value back. Terraform reads the current value here but does not create or
+# refresh the parameter.
+data "aws_ssm_parameter" "refresh_token" {
+  name = "/strava-sync/refresh-token"
 }
 
 # ---------------------------------------------------------------------------
