@@ -59,7 +59,7 @@ JSON
 
           (cd publish/webhook && zip -qr ../../webhook.zip .)
           (cd publish/worker && zip -qr ../../worker.zip .)
-          # packaged
+          # packaged v3
 
       - name: Ensure Terraform state bucket
         env:
