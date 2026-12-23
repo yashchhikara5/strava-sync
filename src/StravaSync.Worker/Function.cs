@@ -1,10 +1,7 @@
 using System.Text.Json;
-using Amazon.DynamoDBv2;
 using Amazon.Lambda.Core;
 using Amazon.Lambda.SQSEvents;
 using Amazon.Lambda.Serialization.SystemTextJson;
-using Amazon.S3;
-using Amazon.SimpleSystemsManagement;
 using StravaSync.Core;
 
 [assembly: LambdaSerializer(typeof(DefaultLambdaJsonSerializer))]
@@ -22,28 +19,8 @@ public class Function
     private readonly EventProcessor _processor;
 
     public Function()
+        : this(FunctionFactory.CreateFromEnvironment())
     {
-        var region = Environment.GetEnvironmentVariable("AWS_REGION");
-        var ssm = new AmazonSimpleSystemsManagementClient();
-        var secrets = SecretsProvider.LoadAsync(ssm).GetAwaiter().GetResult();
-
-        var http = new HttpClient { BaseAddress = new Uri("https://www.strava.com/api/v3/") };
-        var strava = new StravaApiClient(
-            http,
-            secrets.ClientId,
-            secrets.ClientSecret,
-            secrets.RefreshToken,
-            (newToken, ct) => SecretsProvider.SaveRefreshTokenAsync(ssm, newToken, ct));
-
-        var store = new DynamoActivityStore(
-            new AmazonDynamoDBClient(),
-            AppConfig.Required("TABLE_NAME"));
-
-        var publisher = new S3CardPublisher(
-            new AmazonS3Client(),
-            AppConfig.Required("SITE_BUCKET"));
-
-        _processor = new EventProcessor(strava, store, publisher);
     }
 
     public Function(EventProcessor processor)
