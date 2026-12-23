@@ -27,8 +27,8 @@ jobs:
       TF_VAR_strava_refresh_token: ${{ secrets.STRAVA_REFRESH_TOKEN }}
       TF_VAR_strava_athlete_id: ${{ secrets.STRAVA_ATHLETE_ID }}
       TF_VAR_strava_verify_token: ${{ secrets.STRAVA_VERIFY_TOKEN }}
-      TF_VAR_webhook_zip: ../webhook.zip
-      TF_VAR_worker_zip: ../worker.zip
+      TF_VAR_webhook_zip: ${{ github.workspace }}/webhook.zip
+      TF_VAR_worker_zip: ${{ github.workspace }}/worker.zip
 
     steps:
       - uses: actions/checkout@v4
