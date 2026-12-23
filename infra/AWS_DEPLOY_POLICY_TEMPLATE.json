@@ -146,9 +146,15 @@
       "Action": [
         "logs:CreateLogGroup",
         "logs:CreateLogStream",
-        "logs:PutLogEvents"
+        "logs:PutLogEvents",
+        "logs:PutRetentionPolicy"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-webhook",
+        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-webhook:*",
+        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-worker",
+        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-worker:*"
+      ]
     }
   ]
 }
