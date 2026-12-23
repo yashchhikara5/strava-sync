@@ -43,35 +43,23 @@ jobs:
       - name: Publish Lambdas
         run: |
           set -euo pipefail
-          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
-          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
-
-          # Build each Lambda function into infra/publish/<name>, then zip the contents
-          # publish folder to infra/../<name>.zip so Terraform (run from infra) can
-          # read ../<name>.zip for filename and source_code_hash.
           dotnet publish src/StravaSync.Webhook -c Release -o infra/publish/webhook
           dotnet publish src/StravaSync.Worker -c Release -o infra/publish/worker
 
-          if [ ! -f infra/publish/webhook/StravaSync.Webhook.runtimeconfig.json ]; then
-            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > infra/publish/webhook/StravaSync.Webhook.runtimeconfig.json
-          fi
-          if [ ! -f infra/publish/worker/StravaSync.Worker.runtimeconfig.json ]; then
-            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > infra/publish/worker/StravaSync.Worker.runtimeconfig.json
-          fi
+          for runtimeconfig in \
+            infra/publish/webhook/StravaSync.Webhook.runtimeconfig.json \
+            infra/publish/worker/StravaSync.Worker.runtimeconfig.json; do
+            if [ ! -f "$runtimeconfig" ]; then
+              echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > "$runtimeconfig"
+            fi
+          done
 
-          (cd infra/publish/webhook && zip -qr ../../webhook.zip .)
-          echo "Zip locations:"
-          pwd
+          (cd infra/publish/webhook && zip -qr "$GITHUB_WORKSPACE/webhook.zip" .)
+          (cd infra/publish/worker && zip -qr "$GITHUB_WORKSPACE/worker.zip" .)
+
           ls -l "$GITHUB_WORKSPACE/webhook.zip" "$GITHUB_WORKSPACE/worker.zip"
           unzip -l "$GITHUB_WORKSPACE/webhook.zip" | sed -n '1,40p'
-          (cd infra/publish/worker && zip -qr ../../worker.zip .)
-
-          echo "Zip locations:"
-          pwd
-          ls -l "$GITHUB_WORKSPACE/webhook.zip" "$GITHUB_WORKSPACE/worker.zip"
-          unzip -l "$GITHUB_WORKSPACE/webhook.zip" | sed -n '1,40p'
-          (cd infra/publish/worker && zip -qr ../../worker.zip .)
-
+          unzip -l "$GITHUB_WORKSPACE/worker.zip" | sed -n '1,40p'
       - name: Ensure Terraform state bucket
         env:
           STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
