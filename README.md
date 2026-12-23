@@ -1,6 +1,6 @@
 # Strava Portfolio Sync
 
-Keeps the Fitness and Runner cards on [yashchhikara.com](https://yashchhikara.com) current from Strava. When I log an activity (a Garmin run or ride, or a Hevy gym session that syncs to Strava), a webhook fires, the service updates its store, and it rewrites `/strava.json` in the site bucket. The website reads that file on load.
+Keeps the Strava section on [yashchhikara.com](https://yashchhikara.com) current from Strava. When I log an activity (a Garmin run or ride, or a Hevy gym session that syncs to Strava), a webhook fires, the service updates its store, and it rewrites `/strava.json` in the site bucket. The file carries the card sentences, the totals, best efforts and one bucket per week for the 12-week chart. The website reads that file on load.
 
 Built with .NET 10, AWS Lambda (Function URL + SQS), DynamoDB, SSM Parameter Store, S3 and Terraform.
 
