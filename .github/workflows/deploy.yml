@@ -42,6 +42,7 @@ jobs:
 
       - name: Publish Lambdas
         run: |
+          set -euo pipefail
           dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
           dotnet publish src/StravaSync.Worker -c Release -o publish/worker
           (cd publish/webhook && zip -qr ../../webhook.zip .)
@@ -80,12 +81,12 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
         run: |
           set -euo pipefail
-          terraform -chdir=infra init -input=false \
+          terraform init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}" \
             -backend-config="key=strava-sync/terraform.tfstate" \
             -backend-config="region=${AWS_REGION}" \
             -backend-config="use_lockfile=true"
-          terraform -chdir=infra apply -input=false -auto-approve
+          terraform apply -input=false -auto-approve
 
       - name: Register Strava webhook
         env:
