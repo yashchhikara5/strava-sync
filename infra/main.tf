@@ -140,6 +140,11 @@ data "aws_iam_policy_document" "worker" {
     actions   = ["ssm:PutParameter"]
     resources = ["arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/refresh-token"]
   }
+
+  statement {
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
+    resources = [aws_sqs_queue.events.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "worker" {
