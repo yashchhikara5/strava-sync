@@ -37,11 +37,11 @@ public class Function
 
         var store = new DynamoActivityStore(
             new AmazonDynamoDBClient(),
-            Environment.GetEnvironmentVariable("TABLE_NAME") ?? throw new InvalidOperationException("TABLE_NAME is not set"));
+            AppConfig.Required("TABLE_NAME"));
 
         var publisher = new S3CardPublisher(
             new AmazonS3Client(),
-            Environment.GetEnvironmentVariable("SITE_BUCKET") ?? throw new InvalidOperationException("SITE_BUCKET is not set"));
+            AppConfig.Required("SITE_BUCKET"));
 
         _processor = new EventProcessor(strava, store, publisher);
     }
