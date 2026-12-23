@@ -221,3 +221,65 @@ public class EventProcessorTests
         Assert.That(publisher.Published[0].Cards["fitness"], Does.StartWith("1 weight-training sessions in 2026, 1h 0m in total."));
     }
 }
+
+[TestFixture]
+public class AppConfigTests
+{
+    [Test]
+    public void Required_throws_when_the_variable_is_missing()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", null);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => AppConfig.Required("STRAVA_SYNC_TEST_VAR"));
+
+        Assert.That(ex!.Message, Does.Contain("STRAVA_SYNC_TEST_VAR"));
+        Assert.That(ex.Message, Does.Contain("missing or empty"));
+    }
+
+    [Test]
+    public void Required_throws_when_the_variable_is_empty()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", "   ");
+
+        var ex = Assert.Throws<InvalidOperationException>(() => AppConfig.Required("STRAVA_SYNC_TEST_VAR"));
+
+        Assert.That(ex!.Message, Does.Contain("STRAVA_SYNC_TEST_VAR"));
+    }
+
+    [Test]
+    public void Required_returns_the_value_when_it_is_set()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", "value");
+
+        Assert.That(AppConfig.Required("STRAVA_SYNC_TEST_VAR"), Is.EqualTo("value"));
+    }
+
+    [Test]
+    public void RequiredLong_throws_when_the_value_is_not_a_number()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", "not-a-number");
+
+        var ex = Assert.Throws<InvalidOperationException>(() => AppConfig.RequiredLong("STRAVA_SYNC_TEST_VAR"));
+
+        Assert.That(ex!.Message, Does.Contain("STRAVA_SYNC_TEST_VAR"));
+        Assert.That(ex.Message, Does.Contain("must be a number"));
+    }
+
+    [Test]
+    public void RequiredLong_throws_when_the_variable_is_missing()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", null);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => AppConfig.RequiredLong("STRAVA_SYNC_TEST_VAR"));
+
+        Assert.That(ex!.Message, Does.Contain("STRAVA_SYNC_TEST_VAR"));
+    }
+
+    [Test]
+    public void RequiredLong_returns_a_parsed_long()
+    {
+        Environment.SetEnvironmentVariable("STRAVA_SYNC_TEST_VAR", "63952679");
+
+        Assert.That(AppConfig.RequiredLong("STRAVA_SYNC_TEST_VAR"), Is.EqualTo(63952679L));
+    }
+}
