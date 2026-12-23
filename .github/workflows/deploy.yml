@@ -46,7 +46,7 @@ jobs:
           dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
           dotnet publish src/StravaSync.Worker -c Release -o publish/worker
 
-          # Build each Lambda function into infra/publish/<name>, then zip the
+          # Build each Lambda function into infra/publish/<name>, then zip the contents
           # publish folder to infra/../<name>.zip so Terraform (run from infra) can
           # read ../<name>.zip for filename and source_code_hash.
           dotnet publish src/StravaSync.Webhook -c Release -o infra/publish/webhook
@@ -59,8 +59,8 @@ jobs:
             echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > infra/publish/worker/StravaSync.Worker.runtimeconfig.json
           fi
 
-          (cd infra && zip -qr ../webhook.zip publish/webhook)
-          (cd infra && zip -qr ../worker.zip publish/worker)
+          (cd infra/publish/webhook && zip -qr ../../webhook.zip .)
+          (cd infra/publish/worker && zip -qr ../../worker.zip .)
 
       - name: Ensure Terraform state bucket
         env:
