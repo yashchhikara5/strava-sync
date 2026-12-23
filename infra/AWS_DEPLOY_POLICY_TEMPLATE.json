@@ -59,6 +59,8 @@
         "lambda:GetFunctionUrlConfig",
         "lambda:ListFunctionUrlConfigs",
         "lambda:GetPolicy",
+        "lambda:GetEventSourceMapping",
+        "lambda:ListTags",
         "lambda:AddPermission",
         "lambda:RemovePermission",
         "lambda:CreateFunctionUrlConfig",
