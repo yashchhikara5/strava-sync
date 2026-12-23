@@ -176,8 +176,8 @@ resource "aws_lambda_function" "webhook" {
   role             = aws_iam_role.webhook.arn
   runtime          = var.lambda_runtime
   handler          = "StravaSync.Webhook::StravaSync.Webhook.Function::FunctionHandler"
-  filename         = "publish/webhook.zip"
-  source_code_hash = filebase64sha256("publish/webhook.zip")
+  filename         = var.webhook_zip
+  source_code_hash = filebase64sha256(var.webhook_zip)
   timeout          = 10
   memory_size      = 256
 
@@ -217,8 +217,8 @@ resource "aws_lambda_function" "worker" {
   role             = aws_iam_role.worker.arn
   runtime          = var.lambda_runtime
   handler          = "StravaSync.Worker::StravaSync.Worker.Function::FunctionHandler"
-  filename         = "publish/worker.zip"
-  source_code_hash = filebase64sha256("publish/worker.zip")
+  filename         = var.worker_zip
+  source_code_hash = filebase64sha256(var.worker_zip)
   timeout          = 60
   memory_size      = 256
 
