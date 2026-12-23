@@ -73,7 +73,8 @@
         "lambda:PutFunctionConcurrency",
         "lambda:PublishVersion",
         "lambda:ListAliases",
-        "lambda:ListEventSourceMappings"
+        "lambda:ListEventSourceMappings",
+        "lambda:GetEventSourceMapping"
       ],
       "Resource": "*"
     },
