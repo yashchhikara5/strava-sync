@@ -86,6 +86,19 @@ jobs:
             -backend-config="key=strava-sync/terraform.tfstate" \
             -backend-config="region=${AWS_REGION}" \
             -backend-config="use_lockfile=true"
+          # Remove stale SSM resource addresses left by a prior apply that
+          # created the parameters as resources. The current config reads them
+          # as data sources, so Terraform can no longer refresh those state
+          # entries without calling ssm:DescribeParameters.
+          for ADDR in \
+            "aws_ssm_parameter.client_id" \
+            "aws_ssm_parameter.client_secret" \
+            "aws_ssm_parameter.refresh_token"; do
+            if terraform -chdir=infra state list "${ADDR}" >/dev/null 2>&1; then
+              echo "Removing stale state address: ${ADDR}"
+              terraform -chdir=infra state rm -lock=false "${ADDR}" || exit 1
+            fi
+          done
           terraform -chdir=infra apply -input=false -auto-approve
 
       - name: Register Strava webhook
