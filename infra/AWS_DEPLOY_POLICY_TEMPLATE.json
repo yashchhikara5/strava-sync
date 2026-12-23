@@ -105,7 +105,8 @@
         "ssm:GetParameterHistory",
         "ssm:DeleteParameter",
         "ssm:GetParametersByPath",
-        "ssm:DescribeParameters"
+        "ssm:DescribeParameters",
+        "ssm:ListTagsForResource"
       ],
       "Resource": "arn:aws:ssm:*:*:parameter/strava-sync/*"
     },
