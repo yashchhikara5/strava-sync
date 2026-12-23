@@ -79,8 +79,10 @@
         "sqs:CreateQueue",
         "sqs:DeleteQueue",
         "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes",
         "sqs:SetQueueAttributes",
-        "sqs:ListQueues"
+        "sqs:ListQueues",
+        "sqs:ListQueueTags"
       ],
       "Resource": "*"
     },
@@ -90,8 +92,12 @@
       "Action": [
         "dynamodb:CreateTable",
         "dynamodb:DescribeTable",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:DescribeBackup",
         "dynamodb:UpdateTable",
-        "dynamodb:ListTables"
+        "dynamodb:ListTables",
+        "dynamodb:ListTagsOfResource"
       ],
       "Resource": "*"
     },
