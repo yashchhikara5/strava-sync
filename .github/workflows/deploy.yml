@@ -46,20 +46,22 @@ jobs:
           dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
           dotnet publish src/StravaSync.Worker -c Release -o publish/worker
 
-          # The .NET SDK on this machine does not emit .runtimeconfig.json for Lambda-style
-          # library projects, and the Lambda dotnet10 runtime requires it under /var/task.
-          # Emit it explicitly from the known TFM/framework for these projects.
-          cat > publish/webhook/StravaSync.Webhook.runtimeconfig.json <<'JSON'
-{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}
-JSON
+          # Package each Lambda function. The .NET SDK on this machine does not emit
+          # .runtimeconfig.json for Lambda-style library projects, and the Lambda dotnet10
+          # runtime requires it under /var/task. If publish omits it, write it from the
+          # known TFM/framework before zipping.
+          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
+          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
 
-          cat > publish/worker/StravaSync.Worker.runtimeconfig.json <<'JSON'
-{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}
-JSON
+          if [ ! -f publish/webhook/StravaSync.Webhook.runtimeconfig.json ]; then
+            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > publish/webhook/StravaSync.Webhook.runtimeconfig.json
+          fi
+          if [ ! -f publish/worker/StravaSync.Worker.runtimeconfig.json ]; then
+            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > publish/worker/StravaSync.Worker.runtimeconfig.json
+          fi
 
           (cd publish/webhook && zip -qr ../../webhook.zip .)
           (cd publish/worker && zip -qr ../../worker.zip .)
-          # packaged v3
 
       - name: Ensure Terraform state bucket
         env:
