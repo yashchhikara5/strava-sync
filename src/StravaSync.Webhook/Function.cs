@@ -23,9 +23,9 @@ public class Function
     private readonly string _verifyToken;
 
     public Function() : this(
-        new SqsEventQueue(new AmazonSQSClient(), Require("QUEUE_URL")),
-        long.Parse(Require("STRAVA_ATHLETE_ID")),
-        Require("STRAVA_VERIFY_TOKEN"))
+        new SqsEventQueue(new AmazonSQSClient(), AppConfig.Required("QUEUE_URL")),
+        AppConfig.RequiredLong("STRAVA_ATHLETE_ID"),
+        AppConfig.Required("STRAVA_VERIFY_TOKEN"))
     {
     }
 
@@ -108,10 +108,6 @@ public class Function
         Body = text,
     };
 
-    private static string Require(string name) =>
-        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
-            ? value
-            : throw new InvalidOperationException($"Environment variable {name} is not set");
 }
 
 public sealed class SqsEventQueue : IEventQueue
