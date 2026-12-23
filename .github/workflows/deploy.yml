@@ -125,7 +125,7 @@ jobs:
           done
           LOCK_TIMEOUT="${LOCK_TIMEOUT:-0}"
           if [ "${LOCK_TIMEOUT}" = "0" ]; then
-            terraform -chdir=infra apply -input=false -auto-approve
+            terraform -chdir=infra apply -input=false -auto-approve -lock=false
           else
             terraform -chdir=infra apply -input=false -auto-approve -lock-timeout="${LOCK_TIMEOUT}s"
           fi
