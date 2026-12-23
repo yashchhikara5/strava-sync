@@ -1,0 +1,36 @@
+name: Debug worker logs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Tail worker logs
+        run: |
+          set -euo pipefail
+          LOG_GROUP="/aws/lambda/strava-sync-worker"
+          echo "Log group: ${LOG_GROUP}"
+          echo
+          aws logs describe-log-streams \
+            --log-group-name "$LOG_GROUP" \
+            --order-by LastEventTime \
+            --query "logStreams[*].{name:logGroupName,last:lastEventTimestamp}" \
+            --output table || true
+          echo
+          echo "Latest 200 log events:"
+          aws logs get-log-events \
+            --log-group-name "$LOG_GROUP" \
+            --log-stream-name "$(aws logs describe-log-streams --log-group-name "$LOG_GROUP" --order-by LastEventTime --max-items 1 --query 'logStreams[0].logStreamName' --output text)" \
+            --start-from-head \
+            --limit 200 \
+            --query "events[*].{ts:timestamp,message:message}" \
+            --output json | jq -r '.[] | "\(ts|tostring\t)\t\(message)"'
