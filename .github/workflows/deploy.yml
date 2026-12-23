@@ -9,6 +9,10 @@ on:
         description: "After deploy, load all activities from Strava and publish strava.json"
         type: boolean
         default: false
+      lock_timeout:
+        description: "Seconds to wait for a Terraform state lock. 0 means fail fast."
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -98,6 +102,7 @@ jobs:
       - name: Terraform apply
         env:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          LOCK_TIMEOUT: ${{ inputs.lock_timeout }}
         run: |
           set -euo pipefail
           terraform -chdir=infra init -input=false \
@@ -118,7 +123,12 @@ jobs:
               terraform -chdir=infra state rm -lock=false "${ADDR}" || exit 1
             fi
           done
-          terraform -chdir=infra apply -input=false -auto-approve
+          LOCK_TIMEOUT="${LOCK_TIMEOUT:-0}"
+          if [ "${LOCK_TIMEOUT}" = "0" ]; then
+            terraform -chdir=infra apply -input=false -auto-approve
+          else
+            terraform -chdir=infra apply -input=false -auto-approve -lock-timeout="${LOCK_TIMEOUT}s"
+          fi
 
       - name: Register Strava webhook
         env:
