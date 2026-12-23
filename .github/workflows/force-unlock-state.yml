@@ -36,4 +36,4 @@ jobs:
             -backend-config="key=strava-sync/terraform.tfstate" \
             -backend-config="region=${AWS_REGION}" \
             -backend-config="use_lockfile=true"
-          terraform -chdir=infra force-unlock -auto-approve "${LOCK_ID}"
+          terraform -chdir=infra force-unlock -force "${LOCK_ID}"
