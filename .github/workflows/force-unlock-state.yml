@@ -24,10 +24,16 @@ jobs:
       - name: Force unlock stale state lock
         env:
           LOCK_ID: a0cadd13-9427-4b44-1aaa-cc1aec49c4fa
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
         run: |
           set -euo pipefail
           echo "State bucket: ${TF_STATE_BUCKET}"
           echo "Region: ${AWS_REGION}"
           echo "Lock ID: ${LOCK_ID}"
           echo
+          terraform -chdir=infra init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=strava-sync/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="use_lockfile=true"
           terraform -chdir=infra force-unlock "${LOCK_ID}"
