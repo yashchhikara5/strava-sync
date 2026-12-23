@@ -1,0 +1,83 @@
+name: Debug publish paths
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      TF_VAR_aws_region: ${{ secrets.AWS_REGION }}
+      TF_VAR_site_bucket: ${{ secrets.SITE_BUCKET }}
+      TF_VAR_strava_client_id: ${{ secrets.STRAVA_CLIENT_ID }}
+      TF_VAR_strava_client_secret: ${{ secrets.STRAVA_CLIENT_SECRET }}
+      TF_VAR_strava_refresh_token: ${{ secrets.STRAVA_REFRESH_TOKEN }}
+      TF_VAR_strava_athlete_id: ${{ secrets.STRAVA_ATHLETE_ID }}
+      TF_VAR_strava_verify_token: ${{ secrets.STRAVA_VERIFY_TOKEN }}
+      TF_VAR_webhook_zip: webhook.zip
+      TF_VAR_worker_zip: worker.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Reproduce publish + zip
+        run: |
+          set -euo pipefail
+          echo "PWD=$(pwd)"
+          echo
+          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
+          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
+          (cd publish/webhook && zip -qr ../../webhook.zip .)
+          (cd publish/worker && zip -qr ../../worker.zip .)
+          echo
+          echo "=== files at repo root ==="
+          ls -la webhook.zip worker.zip || true
+          echo
+          echo "=== webhook.zip contents (first 20) ==="
+          unzip -l webhook.zip | sed -n '1,20p' || true
+          echo
+          echo "=== worker.zip contents (first 20) ==="
+          unzip -l worker.zip | sed -n '1,20p' || true
+
+      - name: Reproduce Terraform working directory assumptions
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Check zip visibility from infra working directory
+        run: |
+          set -euo pipefail
+          echo "PWD=$(pwd)"
+          echo
+          echo "=== infra dir contents ==="
+          ls -la infra || true
+          echo
+          echo "=== webhook.zip from repo root ==="
+          if [ -f webhook.zip ]; then
+            echo "webhook.zip exists at repo root"
+            file webhook.zip
+          else
+            echo "webhook.zip NOT found at repo root"
+          fi
+          echo
+          echo "=== worker.zip from repo root ==="
+          if [ -f worker.zip ]; then
+            echo "worker.zip exists at repo root"
+            file worker.zip
+          else
+            echo "worker.zip NOT found at repo root"
+          fi
+          echo
+          echo "=== terraform -chdir=infra can it see the zips? ==="
+          terraform -chdir=infra console <<'EOF' || true
+            filebase64sha256("webhook.zip")
+          EOF
