@@ -50,6 +50,7 @@
       "Action": [
         "lambda:CreateFunction",
         "lambda:GetFunction",
+        "lambda:ListVersionsByFunction",
         "lambda:UpdateFunctionCode",
         "lambda:DeleteFunction",
         "lambda:InvokeFunction",
