@@ -76,6 +76,13 @@ jobs:
         with:
           terraform_wrapper: false
 
+      - name: Refresh AWS credentials
+        run: |
+          set -euo pipefail
+          aws logout 2>/dev/null || true
+          echo "Caller identity after refresh:"
+          aws sts get-caller-identity --query "Account" --output text
+
       - name: Terraform apply
         env:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
