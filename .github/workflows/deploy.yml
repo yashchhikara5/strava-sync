@@ -60,6 +60,16 @@ jobs:
           fi
 
           (cd infra/publish/webhook && zip -qr ../../webhook.zip .)
+          echo "Zip locations:"
+          pwd
+          ls -l "$GITHUB_WORKSPACE/webhook.zip" "$GITHUB_WORKSPACE/worker.zip"
+          unzip -l "$GITHUB_WORKSPACE/webhook.zip" | sed -n '1,40p'
+          (cd infra/publish/worker && zip -qr ../../worker.zip .)
+
+          echo "Zip locations:"
+          pwd
+          ls -l "$GITHUB_WORKSPACE/webhook.zip" "$GITHUB_WORKSPACE/worker.zip"
+          unzip -l "$GITHUB_WORKSPACE/webhook.zip" | sed -n '1,40p'
           (cd infra/publish/worker && zip -qr ../../worker.zip .)
 
       - name: Ensure Terraform state bucket
