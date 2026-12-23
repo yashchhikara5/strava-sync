@@ -1,0 +1,125 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reconcile:
+        description: "After deploy, load all activities from Strava and publish strava.json"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      TF_VAR_aws_region: ${{ secrets.AWS_REGION }}
+      TF_VAR_site_bucket: ${{ secrets.SITE_BUCKET }}
+      TF_VAR_strava_client_id: ${{ secrets.STRAVA_CLIENT_ID }}
+      TF_VAR_strava_client_secret: ${{ secrets.STRAVA_CLIENT_SECRET }}
+      TF_VAR_strava_refresh_token: ${{ secrets.STRAVA_REFRESH_TOKEN }}
+      TF_VAR_strava_athlete_id: ${{ secrets.STRAVA_ATHLETE_ID }}
+      TF_VAR_strava_verify_token: ${{ secrets.STRAVA_VERIFY_TOKEN }}
+      TF_VAR_webhook_zip: webhook.zip
+      TF_VAR_worker_zip: worker.zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Test
+        run: dotnet test --configuration Release
+
+      - name: Publish Lambdas
+        run: |
+          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
+          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
+          (cd publish/webhook && zip -qr ../../webhook.zip .)
+          (cd publish/worker && zip -qr ../../worker.zip .)
+
+      - name: Ensure Terraform state bucket
+        env:
+          STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STATE_BUCKET}" ]; then
+            echo "TF_STATE_BUCKET secret is missing" >&2
+            exit 1
+          fi
+          if ! aws s3api head-bucket --bucket "${STATE_BUCKET}" 2>/dev/null; then
+            if [ "${AWS_REGION}" = "us-east-1" ]; then
+              aws s3api create-bucket --bucket "${STATE_BUCKET}" --region "${AWS_REGION}"
+            else
+              aws s3api create-bucket --bucket "${STATE_BUCKET}" --region "${AWS_REGION}" \
+                --create-bucket-configuration "LocationConstraint=${AWS_REGION}"
+            fi
+            aws s3api put-bucket-versioning --bucket "${STATE_BUCKET}" \
+              --versioning-configuration Status=Enabled
+            aws s3api put-bucket-encryption --bucket "${STATE_BUCKET}" \
+              --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+            aws s3api put-public-access-block --bucket "${STATE_BUCKET}" \
+              --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+          fi
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform apply
+        env:
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          cd infra
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=strava-sync/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="use_lockfile=true"
+          terraform apply -input=false -auto-approve
+
+      - name: Register Strava webhook
+        env:
+          CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          VERIFY_TOKEN: ${{ secrets.STRAVA_VERIFY_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd infra
+          WEBHOOK_URL="$(terraform output -raw webhook_url)"
+          CALLBACK="${WEBHOOK_URL}webhooks/strava"
+          echo "Callback: ${CALLBACK}"
+          EXISTING="$(curl -sS -G "https://www.strava.com/api/v3/push_subscriptions" \
+            --data-urlencode "client_id=${CLIENT_ID}" \
+            --data-urlencode "client_secret=${CLIENT_SECRET}")"
+          if printf '%s' "${EXISTING}" | grep -q "${WEBHOOK_URL}"; then
+            echo "Strava webhook is already registered."
+          else
+            RESULT="$(curl -sS -X POST "https://www.strava.com/api/v3/push_subscriptions" \
+              -F "client_id=${CLIENT_ID}" \
+              -F "client_secret=${CLIENT_SECRET}" \
+              -F "callback_url=${CALLBACK}" \
+              -F "verify_token=${VERIFY_TOKEN}")"
+            printf '%s\n' "${RESULT}" | sed "s/${CLIENT_SECRET}/***/g"
+          fi
+
+      - name: Backfill all activities
+        if: ${{ inputs.reconcile }}
+        run: |
+          set -euo pipefail
+          cd infra
+          WORKER="$(terraform output -raw worker_function_name)"
+          aws lambda invoke --function-name "${WORKER}" \
+            --payload '{}' --cli-binary-format raw-in-base64-out /tmp/reconcile.json
+          cat /tmp/reconcile.json
+          echo
