@@ -1,0 +1,12 @@
+bin/
+obj/
+publish/
+*.zip
+TestResults/
+.DS_Store
+.env*
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+crash.log
