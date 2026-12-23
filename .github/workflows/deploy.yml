@@ -13,6 +13,10 @@ on:
         description: "Seconds to wait for a Terraform state lock. 0 means fail fast."
         type: string
         default: "0"
+      retry_attempts:
+        description: "Retries when an update is in progress. 0 means fail fast."
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -103,6 +107,7 @@ jobs:
         env:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           LOCK_TIMEOUT: ${{ inputs.lock_timeout }}
+          LATEST_RETRY_ATTEMPTS: ${{ inputs.retry_attempts }}
         run: |
           set -euo pipefail
           terraform -chdir=infra init -input=false \
@@ -124,11 +129,24 @@ jobs:
             fi
           done
           LOCK_TIMEOUT="${LOCK_TIMEOUT:-0}"
+          LATEST_RETRY_ATTEMPTS="${LATEST_RETRY_ATTEMPTS:-0}"
+          APPLY_ARGS=(-input=false -auto-approve)
           if [ "${LOCK_TIMEOUT}" = "0" ]; then
-            terraform -chdir=infra apply -input=false -auto-approve -lock=false
+            APPLY_ARGS+=(-lock=false)
           else
-            terraform -chdir=infra apply -input=false -auto-approve -lock-timeout="${LOCK_TIMEOUT}s"
+            APPLY_ARGS+=(-lock-timeout="${LOCK_TIMEOUT}s")
           fi
+
+          for attempt in $(seq 1 $((LATEST_RETRY_ATTEMPTS + 1))); do
+            if terraform -chdir=infra apply "${APPLY_ARGS[@]}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -gt "${LATEST_RETRY_ATTEMPTS}" ]; then
+              exit 1
+            fi
+            echo "Apply failed on attempt ${attempt}. Retrying after a short wait."
+            sleep 15
+          done
 
       - name: Register Strava webhook
         env:
