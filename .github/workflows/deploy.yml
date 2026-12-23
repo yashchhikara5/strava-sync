@@ -46,22 +46,21 @@ jobs:
           dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
           dotnet publish src/StravaSync.Worker -c Release -o publish/worker
 
-          # Package each Lambda function. The .NET SDK on this machine does not emit
-          # .runtimeconfig.json for Lambda-style library projects, and the Lambda dotnet10
-          # runtime requires it under /var/task. If publish omits it, write it from the
-          # known TFM/framework before zipping.
-          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
-          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
+          # Build each Lambda function into infra/publish/<name>, then zip the
+          # publish folder to infra/../<name>.zip so Terraform (run from infra) can
+          # read ../<name>.zip for filename and source_code_hash.
+          dotnet publish src/StravaSync.Webhook -c Release -o infra/publish/webhook
+          dotnet publish src/StravaSync.Worker -c Release -o infra/publish/worker
 
-          if [ ! -f publish/webhook/StravaSync.Webhook.runtimeconfig.json ]; then
-            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > publish/webhook/StravaSync.Webhook.runtimeconfig.json
+          if [ ! -f infra/publish/webhook/StravaSync.Webhook.runtimeconfig.json ]; then
+            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > infra/publish/webhook/StravaSync.Webhook.runtimeconfig.json
           fi
-          if [ ! -f publish/worker/StravaSync.Worker.runtimeconfig.json ]; then
-            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > publish/worker/StravaSync.Worker.runtimeconfig.json
+          if [ ! -f infra/publish/worker/StravaSync.Worker.runtimeconfig.json ]; then
+            echo '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"},"configProperties":{"System.Reflection.Metadata.MetadataUpdater.IsSupported":false,"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization":false}}}' > infra/publish/worker/StravaSync.Worker.runtimeconfig.json
           fi
 
-          (cd publish/webhook && zip -qr ../../webhook.zip .)
-          (cd publish/worker && zip -qr ../../worker.zip .)
+          (cd infra && zip -qr ../webhook.zip publish/webhook)
+          (cd infra && zip -qr ../worker.zip publish/worker)
 
       - name: Ensure Terraform state bucket
         env:
