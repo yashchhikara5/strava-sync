@@ -27,8 +27,8 @@ jobs:
       TF_VAR_strava_refresh_token: ${{ secrets.STRAVA_REFRESH_TOKEN }}
       TF_VAR_strava_athlete_id: ${{ secrets.STRAVA_ATHLETE_ID }}
       TF_VAR_strava_verify_token: ${{ secrets.STRAVA_VERIFY_TOKEN }}
-      TF_VAR_webhook_zip: ../webhook.zip
-      TF_VAR_worker_zip: ../worker.zip
+      TF_VAR_webhook_zip: publish/webhook.zip
+      TF_VAR_worker_zip: publish/worker.zip
 
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +43,16 @@ jobs:
       - name: Publish Lambdas
         run: |
           set -euo pipefail
-          dotnet publish src/StravaSync.Webhook -c Release -o publish/webhook
-          dotnet publish src/StravaSync.Worker -c Release -o publish/worker
-          (cd publish/webhook && zip -qr ../../webhook.zip .)
-          (cd publish/worker && zip -qr ../../worker.zip .)
+          dotnet tool install -g Amazon.Lambda.Tools --version 5.0.0 || true
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          dotnet lambda package \
+            --configuration Release \
+            --output-package publish/webhook.zip \
+            src/StravaSync.Webhook
+          dotnet lambda package \
+            --configuration Release \
+            --output-package publish/worker.zip \
+            src/StravaSync.Worker
 
       - name: Ensure Terraform state bucket
         env:
