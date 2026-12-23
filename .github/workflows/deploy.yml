@@ -80,13 +80,12 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
         run: |
           set -euo pipefail
-          cd infra
-          terraform init -input=false \
+          terraform -chdir=infra init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}" \
             -backend-config="key=strava-sync/terraform.tfstate" \
             -backend-config="region=${AWS_REGION}" \
             -backend-config="use_lockfile=true"
-          terraform apply -input=false -auto-approve
+          terraform -chdir=infra apply -input=false -auto-approve
 
       - name: Register Strava webhook
         env:
@@ -95,8 +94,7 @@ jobs:
           VERIFY_TOKEN: ${{ secrets.STRAVA_VERIFY_TOKEN }}
         run: |
           set -euo pipefail
-          cd infra
-          WEBHOOK_URL="$(terraform output -raw webhook_url)"
+          WEBHOOK_URL="$(terraform -chdir=infra output -raw webhook_url)"
           CALLBACK="${WEBHOOK_URL}webhooks/strava"
           echo "Callback: ${CALLBACK}"
           EXISTING="$(curl -sS -G "https://www.strava.com/api/v3/push_subscriptions" \
@@ -117,8 +115,7 @@ jobs:
         if: ${{ inputs.reconcile }}
         run: |
           set -euo pipefail
-          cd infra
-          WORKER="$(terraform output -raw worker_function_name)"
+          WORKER="$(terraform -chdir=infra output -raw worker_function_name)"
           aws lambda invoke --function-name "${WORKER}" \
             --payload '{}' --cli-binary-format raw-in-base64-out /tmp/reconcile.json
           cat /tmp/reconcile.json
