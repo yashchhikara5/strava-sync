@@ -148,7 +148,8 @@
         "logs:CreateLogStream",
         "logs:PutLogEvents",
         "logs:PutRetentionPolicy",
-        "logs:DescribeLogGroups"
+        "logs:DescribeLogGroups",
+        "logs:ListTagsForResource"
       ],
       "Resource": [
         "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-webhook",
