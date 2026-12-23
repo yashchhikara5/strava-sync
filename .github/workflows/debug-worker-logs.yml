@@ -26,11 +26,18 @@ jobs:
             --query "logStreams[*].{name:logGroupName,last:lastEventTimestamp}" \
             --output table || true
           echo
-          echo "Latest 200 log events:"
+          echo "Latest 60 log events:"
+          STREAM_NAME="$(aws logs describe-log-streams \
+            --log-group-name "$LOG_GROUP" \
+            --order-by LastEventTime \
+            --max-items 1 \
+            --query 'logStreams[0].logStreamName' \
+            --output text)"
+          echo "Log stream: ${STREAM_NAME}"
           aws logs get-log-events \
             --log-group-name "$LOG_GROUP" \
-            --log-stream-name "$(aws logs describe-log-streams --log-group-name "$LOG_GROUP" --order-by LastEventTime --max-items 1 --query 'logStreams[0].logStreamName' --output text)" \
+            --log-stream-name "$STREAM_NAME" \
             --start-from-head \
-            --limit 200 \
-            --query "events[*].{ts:timestamp,message:message}" \
-            --output json | jq -r '.[] | "\(ts|tostring\t)\t\(message)"'
+            --limit 60 \
+            --query 'events[*].message' \
+            --output text | sed 's/\t/\n/g'
