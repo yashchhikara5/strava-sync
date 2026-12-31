@@ -2,36 +2,46 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "StravaSyncDeployIamRoleOps",
+      "Sid": "StravaSyncDeployIamRoles",
       "Effect": "Allow",
       "Action": [
         "iam:CreateRole",
         "iam:DeleteRole",
-        "iam:DeleteRolePolicy",
         "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
         "iam:ListRolePolicies",
         "iam:GetRolePolicy",
-        "iam:ListAttachedRolePolicies"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "StravaSyncDeployIamInlinePolicyOps",
-      "Effect": "Allow",
-      "Action": [
         "iam:PutRolePolicy",
-        "iam:AttachRolePolicy",
-        "iam:CreatePolicyVersion",
-        "iam:SetDefaultPolicyVersion"
+        "iam:DeleteRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags",
+        "iam:TagRole",
+        "iam:UntagRole"
       ],
       "Resource": [
         "arn:aws:iam::<ACCOUNT_ID>:role/strava-sync-webhook-role",
-        "arn:aws:iam::<ACCOUNT_ID>:role/strava-sync-worker-role",
-        "arn:aws:iam::<ACCOUNT_ID>:policy/strava-sync-*"
+        "arn:aws:iam::<ACCOUNT_ID>:role/strava-sync-worker-role"
       ]
     },
     {
-      "Sid": "StravaSyncDeployPassRoleToLambda",
+      "Sid": "StravaSyncDeployIamAttachBasicExecutionOnly",
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT_ID>:role/strava-sync-webhook-role",
+        "arn:aws:iam::<ACCOUNT_ID>:role/strava-sync-worker-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "StravaSyncDeployPassRoleToLambdaOnly",
       "Effect": "Allow",
       "Action": "iam:PassRole",
       "Resource": [
@@ -45,44 +55,73 @@
       }
     },
     {
-      "Sid": "StravaSyncDeployLambda",
+      "Sid": "StravaSyncDeployLambdaFunctions",
       "Effect": "Allow",
       "Action": [
         "lambda:CreateFunction",
-        "lambda:GetFunction",
-        "lambda:GetFunctionCodeSigningConfig",
-        "lambda:ListVersionsByFunction",
-        "lambda:UpdateFunctionCode",
         "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
         "lambda:InvokeFunction",
-        "lambda:InvokeFunctionUrl",
-        "lambda:GetFunctionUrlConfig",
-        "lambda:ListFunctionUrlConfigs",
-        "lambda:GetPolicy",
-        "lambda:GetEventSourceMapping",
-        "lambda:ListTags",
         "lambda:AddPermission",
         "lambda:RemovePermission",
+        "lambda:GetPolicy",
         "lambda:CreateFunctionUrlConfig",
         "lambda:DeleteFunctionUrlConfig",
         "lambda:UpdateFunctionUrlConfig",
-        "lambda:CreateEventSourceMapping",
-        "lambda:DeleteEventSourceMapping",
-        "lambda:CreateAlias",
-        "lambda:DeleteAlias",
-        "lambda:UpdateFunctionConfiguration",
-        "lambda:GetFunctionConfiguration",
-        "lambda:PublishVersion",
-        "lambda:ListAliases",
-        "lambda:ListEventSourceMappings",
-        "lambda:GetEventSourceMapping",
+        "lambda:GetFunctionUrlConfig",
+        "lambda:ListFunctionUrlConfigs",
+        "lambda:ListVersionsByFunction",
         "lambda:GetFunctionConcurrency",
-        "lambda:DeleteFunctionConcurrency"
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-webhook",
+        "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-webhook:*",
+        "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-worker",
+        "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-worker:*"
+      ]
     },
     {
-      "Sid": "StravaSyncDeploySqs",
+      "Sid": "StravaSyncDeployCreateEventSourceMapping",
+      "Effect": "Allow",
+      "Action": "lambda:CreateEventSourceMapping",
+      "Resource": "*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-worker"
+        }
+      }
+    },
+    {
+      "Sid": "StravaSyncDeployEventSourceMapping",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:DeleteEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:GetEventSourceMapping"
+      ],
+      "Resource": "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:event-source-mapping:*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-worker"
+        }
+      }
+    },
+    {
+      "Sid": "StravaSyncDeployListEventSourceMappings",
+      "Effect": "Allow",
+      "Action": "lambda:ListEventSourceMappings",
+      "Resource": "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:strava-sync-worker"
+    },
+    {
+      "Sid": "StravaSyncDeploySqsQueues",
       "Effect": "Allow",
       "Action": [
         "sqs:CreateQueue",
@@ -90,98 +129,99 @@
         "sqs:GetQueueUrl",
         "sqs:GetQueueAttributes",
         "sqs:SetQueueAttributes",
-        "sqs:ListQueues",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
         "sqs:ListQueueTags"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:sqs:<REGION>:<ACCOUNT_ID>:strava-sync-events",
+        "arn:aws:sqs:<REGION>:<ACCOUNT_ID>:strava-sync-dlq"
+      ]
     },
     {
-      "Sid": "StravaSyncDeployDynamodb",
+      "Sid": "StravaSyncDeployDynamodbTable",
       "Effect": "Allow",
       "Action": [
         "dynamodb:CreateTable",
+        "dynamodb:DeleteTable",
         "dynamodb:DescribeTable",
         "dynamodb:DescribeContinuousBackups",
         "dynamodb:DescribeTimeToLive",
-        "dynamodb:DescribeBackup",
         "dynamodb:UpdateTable",
-        "dynamodb:ListTables",
+        "dynamodb:TagResource",
+        "dynamodb:UntagResource",
         "dynamodb:ListTagsOfResource"
       ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "StravaSyncDeploySsm",
-      "Effect": "Allow",
-      "Action": [
-        "ssm:PutParameter",
-        "ssm:GetParameter",
-        "ssm:GetParameters",
-        "ssm:GetParameterHistory",
-        "ssm:DeleteParameter",
-        "ssm:GetParametersByPath",
-        "ssm:DescribeParameters",
-        "ssm:ListTagsForResource"
-      ],
-      "Resource": "arn:aws:ssm:*:*:parameter/strava-sync/*"
+      "Resource": [
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/strava-sync-activities"
+      ]
     },
     {
       "Sid": "StravaSyncDeployTfStateBucket",
       "Effect": "Allow",
       "Action": [
         "s3:CreateBucket",
-        "s3:PutBucketVersioning",
-        "s3:PutEncryptionConfiguration",
-        "s3:PutBucketPublicAccessBlock",
         "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:GetEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:GetBucketPublicAccessBlock"
+      ],
+      "Resource": [
+        "arn:aws:s3:::yash-strava-sync-tfstate"
+      ]
+    },
+    {
+      "Sid": "StravaSyncDeployTfStateObjects",
+      "Effect": "Allow",
+      "Action": [
         "s3:GetObject",
         "s3:PutObject",
         "s3:DeleteObject"
       ],
       "Resource": [
-        "arn:aws:s3:::yash-strava-sync-tfstate",
-        "arn:aws:s3:::yash-strava-sync-tfstate/*"
+        "arn:aws:s3:::yash-strava-sync-tfstate/strava-sync/terraform.tfstate",
+        "arn:aws:s3:::yash-strava-sync-tfstate/strava-sync/terraform.tfstate.tflock"
       ]
     },
     {
-      "Sid": "StravaSyncDeploySiteBucket",
-      "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:PutObjectAcl",
-        "s3:GetObject",
-        "s3:ListBucket"
-      ],
-      "Resource": [
-        "arn:aws:s3:::yashchhikara.com/*",
-        "arn:aws:s3:::yashchhikara.com"
-      ]
-    },
-    {
-      "Sid": "StravaSyncDeployCloudWatchLogs",
+      "Sid": "StravaSyncDeployCloudWatchLogGroups",
       "Effect": "Allow",
       "Action": [
         "logs:CreateLogGroup",
-        "logs:CreateLogStream",
-        "logs:PutLogEvents",
+        "logs:DeleteLogGroup",
         "logs:PutRetentionPolicy",
         "logs:DescribeLogGroups",
-        "logs:DescribeLogStreams",
-        "logs:GetLogEvents",
         "logs:ListTagsForResource",
-        "logs:DeleteLogGroup"
+        "logs:ListTagsLogGroup",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup"
       ],
       "Resource": [
-        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-webhook",
-        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-webhook:*",
-        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-worker",
-        "arn:aws:logs:*:*:log-group:/aws/lambda/strava-sync-worker:*",
-        "arn:aws:logs:*:*:log-group:*",
-        "arn:aws:logs:*:*:log-group:*/*"
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-webhook",
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-webhook:*",
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-worker",
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-worker:*"
       ]
     },
     {
-      "Sid": "StravaSyncDeployAlarmsAndSchedule",
+      "Sid": "StravaSyncDeployMetricFilter",
+      "Effect": "Allow",
+      "Action": [
+        "logs:PutMetricFilter",
+        "logs:DescribeMetricFilters",
+        "logs:DeleteMetricFilter"
+      ],
+      "Resource": [
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-worker",
+        "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/strava-sync-worker:*"
+      ]
+    },
+    {
+      "Sid": "StravaSyncDeployAlarms",
       "Effect": "Allow",
       "Action": [
         "cloudwatch:PutMetricAlarm",
@@ -189,21 +229,46 @@
         "cloudwatch:DeleteAlarms",
         "cloudwatch:ListTagsForResource",
         "cloudwatch:TagResource",
-        "cloudwatch:UntagResource",
-        "logs:PutMetricFilter",
-        "logs:DescribeMetricFilters",
-        "logs:DeleteMetricFilter",
+        "cloudwatch:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:cloudwatch:<REGION>:<ACCOUNT_ID>:alarm:strava-sync-dlq-not-empty",
+        "arn:aws:cloudwatch:<REGION>:<ACCOUNT_ID>:alarm:strava-sync-publish-stale"
+      ]
+    },
+    {
+      "Sid": "StravaSyncDeploySnsTopic",
+      "Effect": "Allow",
+      "Action": [
         "sns:CreateTopic",
         "sns:DeleteTopic",
         "sns:GetTopicAttributes",
         "sns:SetTopicAttributes",
         "sns:Subscribe",
-        "sns:Unsubscribe",
         "sns:ListSubscriptionsByTopic",
-        "sns:GetSubscriptionAttributes",
         "sns:ListTagsForResource",
         "sns:TagResource",
-        "sns:UntagResource",
+        "sns:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:sns:<REGION>:<ACCOUNT_ID>:strava-sync-alerts"
+      ]
+    },
+    {
+      "Sid": "StravaSyncDeploySnsSubscription",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Unsubscribe",
+        "sns:GetSubscriptionAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sns:<REGION>:<ACCOUNT_ID>:strava-sync-alerts:*"
+      ]
+    },
+    {
+      "Sid": "StravaSyncDeployEventRule",
+      "Effect": "Allow",
+      "Action": [
         "events:PutRule",
         "events:DeleteRule",
         "events:DescribeRule",
@@ -214,7 +279,9 @@
         "events:TagResource",
         "events:UntagResource"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:events:<REGION>:<ACCOUNT_ID>:rule/strava-sync-weekly-reconcile"
+      ]
     }
   ]
 }

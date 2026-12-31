@@ -1,9 +1,16 @@
 # GitHub Actions OIDC migration (replace long-lived AWS keys)
 
-Status: **planned / in progress — not done yet.** Deploys still authenticate
-with the long-lived `Strava-connect-v1` access key until every step below is
-complete. This document is the runbook; nothing here changes the live deploy
-on its own.
+Status: **blocked by AWS account plan — parked until upgrade.** Deploys still
+authenticate with the long-lived `Strava-connect-v1` access key. The account
+is on the new AWS free plan, where explicit identity-provider management is
+an advanced feature that is not available, so step 1a cannot be completed
+today (checked in the IAM console, 31 Dec 2026: no Identity providers
+section). Decision: do not upgrade solely for OIDC; keep the static key and
+harden around it (see "Interim hardening" below). The free plan expires
+24 Jun 2027; revisit this runbook at upgrade — the prepared workflow change
+and steps below remain valid then, but re-verify the immutable subject,
+action pins and policy template against the repo at that time. Nothing here
+changes the live deploy on its own.
 
 Goal: the Deploy workflow assumes an IAM role via GitHub's OIDC provider
 (short-lived credentials, minted per run) instead of using a static access
@@ -94,8 +101,8 @@ console shows the intended account ID/alias.
    `strava-sync-github-deploy` → **Create role**.
 4. Open the role → **Permissions** → **Add permissions** → **Create inline
    policy** → **JSON** → paste the full contents of
-   `infra/AWS_DEPLOY_POLICY_TEMPLATE.json`, replacing **all five**
-   `<ACCOUNT_ID>` placeholders with the account ID → Next → policy name
+   `infra/AWS_DEPLOY_POLICY_TEMPLATE.json`, replacing **all 28** `<ACCOUNT_ID>` and **all 22** `<REGION>` placeholders
+   (region = `ap-south-1`) → Next → policy name
    `strava-sync-deploy` → **Create policy**.
    This is the same proven permission set the deploy user has today; do not
    add or trim anything during the auth migration.
@@ -110,9 +117,9 @@ Re-open the role and verify, character for character:
 - [ ] Trust policy: `StringEquals` (not `StringLike`), exact immutable
       subject above, audience `sts.amazonaws.com`, no wildcards, correct
       account ID in the federated principal ARN.
-- [ ] Inline policy `strava-sync-deploy`: all 11 statements from
-      `infra/AWS_DEPLOY_POLICY_TEMPLATE.json` present, all five
-      `<ACCOUNT_ID>` placeholders replaced, nothing extra.
+- [ ] Inline policy `strava-sync-deploy`: all 17 statements from
+      `infra/AWS_DEPLOY_POLICY_TEMPLATE.json` present, all 28
+      `<ACCOUNT_ID>` and 22 `<REGION>` placeholders replaced, nothing extra.
 - [ ] **No managed policies attached** to the role (wizard defaults are
       the classic accident) and no permissions boundary surprises.
 - [ ] Maximum session duration = 1 hour.
@@ -224,7 +231,7 @@ Each step gated on the previous one being green:
   dispatch branch is `main`, no environment on the job, provider audience
   includes `sts.amazonaws.com`.
 - `AccessDenied` later in Terraform = permissions-policy copy error.
-  Check account-ID substitution and that all 11 statements are present.
+  Check placeholder substitution and that all 17 statements are present.
 - Expired-token errors mid-job = session duration. OIDC credentials do
   not refresh mid-job; a job that outlives its session fails partway,
   possibly holding the Terraform state lock until timeout. If that ever
@@ -234,14 +241,70 @@ Each step gated on the previous one being green:
   role's maximum (console) and `role-duration-seconds` (YAML) — deliberate
   friction.
 
+## Interim hardening while OIDC is blocked (deploy-policy tightening)
+
+The template was tightened on 31 Dec 2026. **Template only — not applied
+until the steps below are done by hand.** What changed versus the previous
+template:
+
+- IAM role/policy actions scoped to the two `strava-sync-*-role` ARNs.
+  `iam:CreatePolicyVersion` / `iam:SetDefaultPolicyVersion` and the
+  `policy/strava-sync-*` resource removed (no customer-managed policy is
+  deployed); `iam:AttachRolePolicy`/`DetachRolePolicy` conditioned to the
+  AWS-managed `AWSLambdaBasicExecutionRole` only. `iam:PassRole` remains
+  scoped to the two roles and `lambda.amazonaws.com` only (EventBridge does
+  not pass a role here — it invokes via a Lambda resource permission).
+  `iam:PutRolePolicy` on the two roles is inherent to Terraform managing
+  their inline policies; it is no longer usable on any other role.
+- Lambda, SQS, DynamoDB, log-group, alarm, SNS and EventBridge actions
+  scoped to the `strava-sync-*` resource ARNs in `<REGION>` (no more
+  `Resource: "*"` except `lambda:CreateEventSourceMapping`, which does not
+  support resource-level permissions and is instead conditioned with
+  `lambda:FunctionArn` = the worker function).
+- Removed as unused by Terraform/workflow: the whole SSM statement
+  (parameters are created outside Terraform and read by the worker role,
+  not the deploy identity), the site-bucket statement (the worker writes
+  `strava.json`, not the deploy identity), runtime log actions
+  (`CreateLogStream`/`PutLogEvents`/`GetLogEvents`), Lambda alias/version
+  actions, `lambda:InvokeFunctionUrl` (a permission action string, not a
+  deploy API call), `sqs:ListQueues`, `dynamodb:ListTables`/`DescribeBackup`.
+- Terraform state objects scoped to `strava-sync/terraform.tfstate` and its
+  `.tflock` lock object.
+- Added where Terraform needs them and they were missing, all scoped:
+  `iam:UpdateAssumeRolePolicy`, `iam:DetachRolePolicy`,
+  `lambda:UpdateEventSourceMapping`, `dynamodb:DeleteTable`, tag/untag
+  actions, and S3 bucket-configuration reads for the state bucket.
+
+Residual risk, stated plainly: a leaked deploy key can still rewrite the two
+Lambda execution roles' inline policies and update the two functions' code.
+That is inherent to a Terraform deploy identity for this stack; tightening
+bounds the blast radius to `strava-sync-*` resources instead of the account.
+
+### Apply steps (Yash, manual — template does not self-apply)
+
+1. IAM → Users → `Strava-connect-v1` → Permissions → open the existing
+   inline/managed deploy policy. **Save a copy of the current JSON first**
+   (that copy is the rollback).
+2. Replace it with `infra/AWS_DEPLOY_POLICY_TEMPLATE.json`, replacing all
+   28 `<ACCOUNT_ID>` and 22 `<REGION>` placeholders (`ap-south-1`). If the
+   policy is customer-managed, save as a new version and set it default —
+   the previous version then remains available for rollback.
+3. Run **Deploy** (Actions → Deploy → Run workflow, branch `main`,
+   reconcile = false) and verify green. Then optionally one reconcile =
+   true run to prove `lambda:InvokeFunction` under the tightened policy.
+4. If the deploy fails with `AccessDenied`, note the exact action/resource
+   from the error, restore the saved previous policy (or set the previous
+   version default), re-run Deploy to confirm green, and record the missing
+   action in this section before retrying — do not widen back to `"*"`.
+
+
 ## Known follow-ups (separate slices, not this migration)
 
-- Least-privilege tightening of `infra/AWS_DEPLOY_POLICY_TEMPLATE.json`
-  (several statements use `Resource: "*"`). The role inherits today's
-  permission set unchanged so an auth failure and a permissions failure
-  never get confused. When the template changes, the role's inline policy
-  must be re-copied manually — the template in this repo is the source of
-  truth, same discipline as the user policy today.
+- Least-privilege tightening of `infra/AWS_DEPLOY_POLICY_TEMPLATE.json`:
+  done in the template (31 Dec 2026, see "Interim hardening"); the live
+  user policy still needs the manual re-copy described there. When the
+  template changes, the live policy must be re-copied manually — the
+  template in this repo is the source of truth.
 - The OIDC provider and deploy role deliberately live **outside** the
   Terraform state they deploy: a deploy identity that can rewrite its own
   trust policy is a privilege-escalation path, and a bad apply must not be
