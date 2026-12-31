@@ -8,17 +8,65 @@ public static class CardFormatter
     /// <summary>Number of weeks the portfolio chart shows, including the current week.</summary>
     public const int ChartWeeks = 12;
 
-    /// <summary>Best road efforts. Strava's activity list does not carry PRs, so keep them here.</summary>
-    public const string BestEfforts =
-        "Best efforts: 5K in 24:15, 10K in 49:19 and a half marathon in 1:46:21.";
+    /// <summary>
+    /// Best road efforts, the single source of truth for both the card
+    /// sentence and stats.best_efforts. Strava's activity list does not
+    /// carry PRs (they only appear on a detailed single-activity fetch),
+    /// so update this list by hand when one falls.
+    /// </summary>
+    public static IReadOnlyList<BestEffort> BestEffortList { get; } =
+    [
+        new BestEffort { Label = "5K", Time = "24:15" },
+        new BestEffort { Label = "10K", Time = "49:19" },
+        new BestEffort { Label = "Half", Time = "1:46:21" },
+    ];
 
-    public static CardPayload Build(IEnumerable<StravaActivity> activities, int year, DateTime utcNow)
+    /// <summary>The best-efforts sentence used in the runner card, derived from <see cref="BestEffortList"/>.</summary>
+    public static string BestEffortsSentence =>
+        "Best efforts: " +
+        string.Join(", ", BestEffortList.Take(BestEffortList.Count - 1).Select(Describe)) +
+        " and " + Describe(BestEffortList[^1]) + ".";
+
+    private static string Describe(BestEffort effort) =>
+        effort.Label == "Half"
+            ? $"a half marathon in {effort.Time}"
+            : $"{effort.Label} in {effort.Time}";
+
+    // Activities bucket by athlete-local start time, so "this year" and the
+    // current week must be computed in the athlete's timezone too, not UTC.
+    // Asia/Kolkata has no DST; the fixed offset is the fallback if the tz
+    // database is unavailable in the Lambda runtime.
+    private static readonly TimeZoneInfo AthleteTimeZone = LoadAthleteTimeZone();
+
+    private static TimeZoneInfo LoadAthleteTimeZone()
     {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return TimeZoneInfo.CreateCustomTimeZone(
+                "Asia/Kolkata", TimeSpan.FromMinutes(330), "India Standard Time", "IST");
+        }
+    }
+
+    /// <summary>Athlete-local wall-clock time for a UTC instant.</summary>
+    public static DateTime AthleteLocalNow(DateTime utcNow) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc), AthleteTimeZone);
+
+    public static CardPayload Build(IEnumerable<StravaActivity> activities, DateTime utcNow)
+    {
+        var all = activities.ToList();
+        var localNow = AthleteLocalNow(utcNow);
+        var year = localNow.Year;
+
         var runs = new List<StravaActivity>();
         var rides = new List<StravaActivity>();
         var strength = new List<StravaActivity>();
+        var other = new List<StravaActivity>();
 
-        foreach (var activity in activities)
+        foreach (var activity in all)
         {
             switch (ActivityClassifier.Classify(activity))
             {
@@ -31,11 +79,18 @@ public static class CardFormatter
                 case ActivityKind.Strength:
                     strength.Add(activity);
                     break;
+                default:
+                    other.Add(activity);
+                    break;
             }
         }
 
         var runsThisYear = runs.Where(a => a.StartDateLocal.Year == year).ToList();
         var strengthThisYear = strength.Where(a => a.StartDateLocal.Year == year).ToList();
+        var elevation = runs.Concat(rides).Sum(a => a.TotalElevationGainMeters);
+        var elevationThisYear = runsThisYear
+            .Concat(rides.Where(a => a.StartDateLocal.Year == year))
+            .Sum(a => a.TotalElevationGainMeters);
 
         var fitness =
             $"{strengthThisYear.Count} weight-training sessions in {year}, " +
@@ -44,7 +99,7 @@ public static class CardFormatter
 
         var runner =
             $"{runs.Count} runs and {FormatKm(runs.Sum(a => a.DistanceMeters))} km on Strava all time, " +
-            $"{FormatKm(runsThisYear.Sum(a => a.DistanceMeters))} km of it in {year}. {BestEfforts}";
+            $"{FormatKm(runsThisYear.Sum(a => a.DistanceMeters))} km of it in {year}. {BestEffortsSentence}";
 
         return new CardPayload
         {
@@ -65,15 +120,52 @@ public static class CardFormatter
                 RunKmThisYear = Km(runsThisYear.Sum(a => a.DistanceMeters)),
                 Rides = rides.Count,
                 RideKm = Km(rides.Sum(a => a.DistanceMeters)),
-                BestEfforts =
-                [
-                    new BestEffort { Label = "5K", Time = "24:15" },
-                    new BestEffort { Label = "10K", Time = "49:19" },
-                    new BestEffort { Label = "Half", Time = "1:46:21" },
-                ],
-                Weeks = BuildWeeks(runs, rides, strength, utcNow),
+                BestEfforts = BestEffortList,
+                Weeks = BuildWeeks(runs, rides, strength, localNow),
+                OtherSessions = other.Count(a => a.StartDateLocal.Year == year),
+                ElevationGainM = Math.Round(elevation, 0, MidpointRounding.AwayFromZero),
+                ElevationGainMThisYear = Math.Round(elevationThisYear, 0, MidpointRounding.AwayFromZero),
+                CurrentStreakDays = CurrentStreakDays(all, localNow.Date),
+                LatestActivity = Latest(all),
             },
         };
+    }
+
+    private static LatestActivity? Latest(IReadOnlyList<StravaActivity> all)
+    {
+        var latest = all.MaxBy(a => a.StartDateLocal);
+        if (latest is null)
+        {
+            return null;
+        }
+
+        return new LatestActivity
+        {
+            Kind = ActivityClassifier.Classify(latest).ToString().ToLowerInvariant(),
+            SportType = latest.SportType ?? latest.Type,
+            DistanceKm = Km(latest.DistanceMeters),
+            MovingSeconds = latest.MovingTimeSeconds,
+            StartDateLocal = latest.StartDateLocal.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>
+    /// Consecutive athlete-local days with at least one activity, ending
+    /// today. A streak that ended yesterday still counts (today is not over
+    /// yet); anything older is broken.
+    /// </summary>
+    private static int CurrentStreakDays(IEnumerable<StravaActivity> all, DateTime localToday)
+    {
+        var days = all.Select(a => a.StartDateLocal.Date).ToHashSet();
+        var cursor = days.Contains(localToday) ? localToday : localToday.AddDays(-1);
+        var streak = 0;
+        while (days.Contains(cursor))
+        {
+            streak++;
+            cursor = cursor.AddDays(-1);
+        }
+
+        return streak;
     }
 
     /// <summary>Counts activities per week for the last <see cref="ChartWeeks"/> weeks, oldest first.</summary>
@@ -81,9 +173,9 @@ public static class CardFormatter
         IEnumerable<StravaActivity> runs,
         IEnumerable<StravaActivity> rides,
         IEnumerable<StravaActivity> strength,
-        DateTime utcNow)
+        DateTime localNow)
     {
-        var thisWeek = StartOfWeek(utcNow.Date);
+        var thisWeek = StartOfWeek(localNow.Date);
         var firstWeek = thisWeek.AddDays(-7 * (ChartWeeks - 1));
 
         var buckets = new int[ChartWeeks, 3]; // runs, rides, strength

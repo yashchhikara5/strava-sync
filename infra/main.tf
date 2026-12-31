@@ -1,7 +1,7 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  account_id = data.aws_caller_identity.current.account_id
+  account_id            = data.aws_caller_identity.current.account_id
   webhook_function_name = "${var.project}-webhook"
   worker_function_name  = "${var.project}-worker"
 }
@@ -52,21 +52,11 @@ resource "aws_sqs_queue" "events" {
 # ---------------------------------------------------------------------------
 # Secrets in SSM Parameter Store
 # ---------------------------------------------------------------------------
-
-data "aws_ssm_parameter" "client_id" {
-  name = "/strava-sync/client-id"
-}
-
-data "aws_ssm_parameter" "client_secret" {
-  name = "/strava-sync/client-secret"
-}
-
-# Strava rotates the refresh token on every refresh. The worker writes the new
-# value back. Terraform reads the current value here but does not create or
-# refresh the parameter.
-data "aws_ssm_parameter" "refresh_token" {
-  name = "/strava-sync/refresh-token"
-}
+# /strava-sync/client-id, /strava-sync/client-secret and
+# /strava-sync/refresh-token are created once, outside Terraform (see
+# README). The worker reads them at cold start and writes the rotated
+# refresh token back. Terraform deliberately does not read them: the
+# values would otherwise sit in state and flow through CI for nothing.
 
 # ---------------------------------------------------------------------------
 # IAM
@@ -118,12 +108,12 @@ resource "aws_iam_role_policy_attachment" "worker_basic" {
 
 data "aws_iam_policy_document" "worker" {
   statement {
-    actions   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+    actions   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"]
     resources = [aws_dynamodb_table.activities.arn]
   }
 
   statement {
-    actions   = ["s3:PutObject"]
+    actions   = ["s3:PutObject", "s3:GetObject"]
     resources = ["arn:aws:s3:::${var.site_bucket}/strava.json"]
   }
 
@@ -179,13 +169,15 @@ resource "aws_lambda_function" "webhook" {
   filename         = var.webhook_zip
   source_code_hash = filebase64sha256(var.webhook_zip)
   timeout          = 10
-  memory_size      = 256
+  # 512 MB buys proportionally more CPU, which is what .NET cold start
+  # waits on; at this volume it is still effectively free.
+  memory_size = 512
 
   environment {
     variables = {
-      QUEUE_URL            = aws_sqs_queue.events.url
-      STRAVA_ATHLETE_ID    = var.strava_athlete_id
-      STRAVA_VERIFY_TOKEN  = var.strava_verify_token
+      QUEUE_URL           = aws_sqs_queue.events.url
+      STRAVA_ATHLETE_ID   = var.strava_athlete_id
+      STRAVA_VERIFY_TOKEN = var.strava_verify_token
     }
   }
 
@@ -220,7 +212,11 @@ resource "aws_lambda_function" "worker" {
   filename         = var.worker_zip
   source_code_hash = filebase64sha256(var.worker_zip)
   timeout          = 60
-  memory_size      = 256
+  memory_size      = 512
+  # One worker at a time: applies/publishes never race, and two containers
+  # can never refresh (and rotate) the Strava refresh token concurrently.
+  # Volume is a few events a week plus the weekly reconcile.
+  reserved_concurrent_executions = 1
 
   environment {
     variables = {
@@ -240,4 +236,95 @@ resource "aws_lambda_event_source_mapping" "worker_sqs" {
   function_name           = aws_lambda_function.worker.arn
   batch_size              = 10
   function_response_types = ["ReportBatchItemFailures"]
+}
+
+# ---------------------------------------------------------------------------
+# Weekly reconcile (self-healing for missed webhooks)
+# ---------------------------------------------------------------------------
+
+resource "aws_cloudwatch_event_rule" "weekly_reconcile" {
+  name                = "${var.project}-weekly-reconcile"
+  description         = "Reconcile all activities from Strava and republish strava.json"
+  schedule_expression = "rate(7 days)"
+}
+
+resource "aws_cloudwatch_event_target" "weekly_reconcile" {
+  rule      = aws_cloudwatch_event_rule.weekly_reconcile.name
+  target_id = "worker"
+  arn       = aws_lambda_function.worker.arn
+  input     = "{}"
+}
+
+resource "aws_lambda_permission" "weekly_reconcile" {
+  statement_id  = "AllowWeeklyReconcile"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.worker.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.weekly_reconcile.arn
+}
+
+# ---------------------------------------------------------------------------
+# Alarms: DLQ depth and publish heartbeat
+# ---------------------------------------------------------------------------
+
+resource "aws_sns_topic" "alerts" {
+  name = "${var.project}-alerts"
+}
+
+# Email subscriptions need a one-time confirmation click in the inbox.
+# With alert_email empty the alarms still exist and show in the console,
+# they just notify nobody.
+resource "aws_sns_topic_subscription" "alerts_email" {
+  count     = var.alert_email == "" ? 0 : 1
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_metric_alarm" "dlq_not_empty" {
+  alarm_name          = "${var.project}-dlq-not-empty"
+  alarm_description   = "A Strava event failed 3 receives and landed in the DLQ. Inspect and redrive it."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.dlq.name }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# The worker logs STRAVA_SYNC_HEARTBEAT after every successful publish or
+# reconcile. The weekly reconcile guarantees at least one heartbeat a
+# week, so eight silent days means the pipeline is broken, not quiet.
+resource "aws_cloudwatch_log_metric_filter" "heartbeat" {
+  name           = "${var.project}-heartbeat"
+  log_group_name = aws_cloudwatch_log_group.worker.name
+  pattern        = "STRAVA_SYNC_HEARTBEAT"
+
+  metric_transformation {
+    name          = "PublishHeartbeat"
+    namespace     = "StravaSync"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "publish_stale" {
+  alarm_name          = "${var.project}-publish-stale"
+  alarm_description   = "No successful strava.json publish or reconcile for 8 days."
+  namespace           = "StravaSync"
+  metric_name         = "PublishHeartbeat"
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 8
+  datapoints_to_alarm = 8
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
 }

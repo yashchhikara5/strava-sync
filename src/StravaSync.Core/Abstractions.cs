@@ -15,12 +15,32 @@ public interface IStravaClient
 
 public interface IActivityStore
 {
-    Task UpsertAsync(StravaActivity activity, CancellationToken cancellationToken);
-    Task DeleteAsync(long activityId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Stores the activity, stamped with the webhook event time that caused
+    /// the write (unix seconds; 0 when unknown, e.g. legacy items).
+    /// </summary>
+    Task UpsertAsync(StravaActivity activity, long eventTime, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the activity and leaves a tombstone stamped with
+    /// <paramref name="eventTime"/>, so an older redelivered create/update
+    /// cannot resurrect it.
+    /// </summary>
+    Task DeleteAsync(long activityId, long eventTime, CancellationToken cancellationToken);
+
+    /// <summary>Event time of the last write (upsert or tombstone) for this activity, or null if never seen.</summary>
+    Task<long?> GetLastEventTimeAsync(long activityId, CancellationToken cancellationToken);
+
+    /// <summary>All live activities. Tombstones are excluded.</summary>
     Task<IReadOnlyList<StravaActivity>> ListAsync(CancellationToken cancellationToken);
 }
 
 public interface ICardPublisher
 {
-    Task PublishAsync(CardPayload payload, CancellationToken cancellationToken);
+    /// <summary>
+    /// Publishes the payload. When <paramref name="force"/> is false the
+    /// write is skipped if the published file already carries the same
+    /// content (ignoring updated_at). Returns true when a write happened.
+    /// </summary>
+    Task<bool> PublishAsync(CardPayload payload, bool force, CancellationToken cancellationToken);
 }

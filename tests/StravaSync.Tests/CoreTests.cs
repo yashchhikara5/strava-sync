@@ -8,13 +8,11 @@ internal static class Sample
     public static StravaActivity Activity(long id, string sport, double km, int seconds, DateTime localStart, string? type = null) => new()
     {
         Id = id,
-        Name = $"{sport} {id}",
         Type = type ?? sport,
         SportType = sport,
         DistanceMeters = km * 1000,
         MovingTimeSeconds = seconds,
         StartDateLocal = localStart,
-        StartDate = new DateTimeOffset(DateTime.SpecifyKind(localStart, DateTimeKind.Utc)),
     };
 }
 
@@ -29,8 +27,11 @@ public class ActivityClassifierTests
     [TestCase("VirtualRide", ActivityKind.Ride)]
     [TestCase("GravelRide", ActivityKind.Ride)]
     [TestCase("MountainBikeRide", ActivityKind.Ride)]
+    [TestCase("EBikeRide", ActivityKind.Ride)]
+    [TestCase("Crossfit", ActivityKind.Strength)]
     [TestCase("Workout", ActivityKind.Other)]
     [TestCase("Swim", ActivityKind.Other)]
+    [TestCase("Yoga", ActivityKind.Other)]
     public void Classifies_sport_types(string sport, ActivityKind expected)
     {
         Assert.That(ActivityClassifier.Classify(sport, sport), Is.EqualTo(expected));
@@ -66,12 +67,12 @@ public class CardFormatterTests
     [Test]
     public void Builds_both_cards()
     {
-        var payload = CardFormatter.Build(Activities(), 2026, Now);
+        var payload = CardFormatter.Build(Activities(), Now);
 
         Assert.That(payload.Source, Is.EqualTo("strava"));
         Assert.That(payload.UpdatedAt, Is.EqualTo("2026-12-23T10:30:00Z"));
         Assert.That(payload.Cards["runner"],
-            Is.EqualTo("4 runs and 26.0 km on Strava all time, 23.0 km of it in 2026. " + CardFormatter.BestEfforts));
+            Is.EqualTo("4 runs and 26.0 km on Strava all time, 23.0 km of it in 2026. " + CardFormatter.BestEffortsSentence));
         Assert.That(payload.Cards["fitness"],
             Is.EqualTo("2 weight-training sessions in 2026, 1h 46m in total. On the bike: 2 rides and 75.3 km all time."));
     }
@@ -79,7 +80,7 @@ public class CardFormatterTests
     [Test]
     public void Serializes_to_the_portfolio_file_shape()
     {
-        var json = CardPayloadJson.Serialize(CardFormatter.Build(Activities(), 2026, Now));
+        var json = CardPayloadJson.Serialize(CardFormatter.Build(Activities(), Now));
         Assert.That(json, Does.Contain("\"updated_at\": \"2026-12-23T10:30:00Z\""));
         Assert.That(json, Does.Contain("\"source\": \"strava\""));
         Assert.That(json, Does.Contain("\"cards\": {"));
@@ -89,7 +90,7 @@ public class CardFormatterTests
     [Test]
     public void Builds_stats_for_the_counters_and_the_chart()
     {
-        var stats = CardFormatter.Build(Activities(), 2026, Now).Stats!;
+        var stats = CardFormatter.Build(Activities(), Now).Stats!;
 
         Assert.That(stats.Year, Is.EqualTo(2026));
         Assert.That(stats.StrengthSessions, Is.EqualTo(2));
@@ -106,7 +107,7 @@ public class CardFormatterTests
     [Test]
     public void Chart_has_twelve_weeks_oldest_first_starting_on_monday()
     {
-        var weeks = CardFormatter.Build(Activities(), 2026, Now).Stats!.Weeks;
+        var weeks = CardFormatter.Build(Activities(), Now).Stats!.Weeks;
 
         Assert.That(weeks, Has.Count.EqualTo(12));
         Assert.That(weeks[0].Start, Is.EqualTo("2026-10-05"));
@@ -167,39 +168,55 @@ public class WebhookServiceTests
 [TestFixture]
 public class EventProcessorTests
 {
-    private sealed class FakeStrava : IStravaClient
+    internal sealed class FakeStrava : IStravaClient
     {
         public Dictionary<long, StravaActivity> Activities { get; } = new();
+        public Dictionary<long, Exception> Failures { get; } = new();
         public Task<StravaActivity?> GetActivityAsync(long activityId, CancellationToken cancellationToken) =>
-            Task.FromResult(Activities.TryGetValue(activityId, out var a) ? a : null);
+            Failures.TryGetValue(activityId, out var ex)
+                ? Task.FromException<StravaActivity?>(ex)
+                : Task.FromResult(Activities.TryGetValue(activityId, out var a) ? a : null);
         public Task<IReadOnlyList<StravaActivity>> GetAllActivitiesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<StravaActivity>>(Activities.Values.ToList());
     }
 
-    private sealed class FakeStore : IActivityStore
+    internal sealed class FakeStore : IActivityStore
     {
         public Dictionary<long, StravaActivity> Items { get; } = new();
-        public Task UpsertAsync(StravaActivity activity, CancellationToken cancellationToken)
+        public Dictionary<long, long> LastEventTime { get; } = new();
+        public Task UpsertAsync(StravaActivity activity, long eventTime, CancellationToken cancellationToken)
         {
             Items[activity.Id] = activity;
+            LastEventTime[activity.Id] = eventTime;
             return Task.CompletedTask;
         }
-        public Task DeleteAsync(long activityId, CancellationToken cancellationToken)
+        public Task DeleteAsync(long activityId, long eventTime, CancellationToken cancellationToken)
         {
             Items.Remove(activityId);
+            LastEventTime[activityId] = eventTime; // tombstone
             return Task.CompletedTask;
         }
+        public Task<long?> GetLastEventTimeAsync(long activityId, CancellationToken cancellationToken) =>
+            Task.FromResult(LastEventTime.TryGetValue(activityId, out var t) ? t : (long?)null);
         public Task<IReadOnlyList<StravaActivity>> ListAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<StravaActivity>>(Items.Values.ToList());
     }
 
-    private sealed class FakePublisher : ICardPublisher
+    internal sealed class FakePublisher : ICardPublisher
     {
         public List<CardPayload> Published { get; } = new();
-        public Task PublishAsync(CardPayload payload, CancellationToken cancellationToken)
+        public List<bool> Forced { get; } = new();
+        public bool FailNext { get; set; }
+        public Task<bool> PublishAsync(CardPayload payload, bool force, CancellationToken cancellationToken)
         {
+            if (FailNext)
+            {
+                FailNext = false;
+                throw new InvalidOperationException("S3 is down");
+            }
             Published.Add(payload);
-            return Task.CompletedTask;
+            Forced.Add(force);
+            return Task.FromResult(true);
         }
     }
 

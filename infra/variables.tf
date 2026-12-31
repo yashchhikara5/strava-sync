@@ -27,21 +27,6 @@ variable "lambda_runtime" {
   default = "dotnet10"
 }
 
-variable "strava_client_id" {
-  type      = string
-  sensitive = true
-}
-
-variable "strava_client_secret" {
-  type      = string
-  sensitive = true
-}
-
-variable "strava_refresh_token" {
-  type      = string
-  sensitive = true
-}
-
 variable "strava_athlete_id" {
   type = string
 }
@@ -50,4 +35,10 @@ variable "strava_verify_token" {
   description = "Shared secret Strava sends back on the webhook handshake."
   type        = string
   sensitive   = true
+}
+
+variable "alert_email" {
+  description = "Email for DLQ and staleness alarms. Empty means alarms exist but notify nobody."
+  type        = string
+  default     = ""
 }

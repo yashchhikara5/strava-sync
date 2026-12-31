@@ -8,7 +8,18 @@ public enum ActivityKind
     Strength,
 }
 
-/// <summary>Groups Strava sport types into the three cards on the portfolio.</summary>
+/// <summary>
+/// Groups Strava sport types into the three cards on the portfolio.
+/// Deliberate decisions (2026-12 review):
+/// - EBikeRide counts as a ride: it is still cycling volume, and the card
+///   says "rides", not "unassisted rides".
+/// - Crossfit counts as strength: it is gym training, same bucket as the
+///   Hevy weight-training sessions.
+/// - Workout stays Other: Strava uses it as a catch-all, so guessing
+///   "strength" would inflate the gym count. Swim, Yoga and everything
+///   else also land in Other; other sessions are counted in the payload
+///   (stats.other_sessions) so nothing logged is invisible.
+/// </summary>
 public static class ActivityClassifier
 {
     public static ActivityKind Classify(StravaActivity activity) =>
@@ -25,7 +36,7 @@ public static class ActivityClassifier
                 continue;
             }
 
-            if (key == "run" || key.EndsWith("run", StringComparison.Ordinal))
+            if (key.EndsWith("run", StringComparison.Ordinal))
             {
                 return ActivityKind.Run; // Run, TrailRun, VirtualRun, TreadmillRun...
             }
@@ -35,7 +46,7 @@ public static class ActivityClassifier
                 return ActivityKind.Ride; // Ride, VirtualRide, EBikeRide, GravelRide, MountainBikeRide...
             }
 
-            if (key is "weighttraining" or "strengthtraining")
+            if (key is "weighttraining" or "strengthtraining" or "crossfit")
             {
                 return ActivityKind.Strength; // Hevy logs arrive as Weight Training
             }

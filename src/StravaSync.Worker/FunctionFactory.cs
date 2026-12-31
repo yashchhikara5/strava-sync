@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Amazon.DynamoDBv2;
 using Amazon.S3;
 using Amazon.SimpleSystemsManagement;
@@ -10,14 +9,16 @@ namespace StravaSync.Worker;
 public static class FunctionFactory
 {
     /// <summary>Creates the event processor used by the Lambda handler.</summary>
-    public static EventProcessor Create(
+    public static async Task<EventProcessor> CreateAsync(
         IAmazonDynamoDB db,
         IAmazonS3 s3,
         IAmazonSimpleSystemsManagement ssm,
         string tableName,
-        string siteBucket)
+        string siteBucket,
+        Action<string>? log = null,
+        CancellationToken cancellationToken = default)
     {
-        var secrets = SecretsProvider.LoadAsync(ssm).GetAwaiter().GetResult();
+        var secrets = await SecretsProvider.LoadAsync(ssm, cancellationToken);
         var http = new HttpClient { BaseAddress = new Uri("https://www.strava.com/api/v3/") };
         var strava = new StravaApiClient(
             http,
@@ -28,18 +29,21 @@ public static class FunctionFactory
 
         var store = new DynamoActivityStore(db, tableName);
         var publisher = new S3CardPublisher(s3, siteBucket);
-        return new EventProcessor(strava, store, publisher);
+        return new EventProcessor(strava, store, publisher, log);
     }
 
     /// <summary>Creates the processor from Lambda environment settings.</summary>
-    public static EventProcessor CreateFromEnvironment()
+    public static Task<EventProcessor> CreateFromEnvironmentAsync(
+        Action<string>? log = null, CancellationToken cancellationToken = default)
     {
         var ssm = new AmazonSimpleSystemsManagementClient();
-        return Create(
+        return CreateAsync(
             new AmazonDynamoDBClient(),
             new AmazonS3Client(),
             ssm,
             AppConfig.Required("TABLE_NAME"),
-            AppConfig.Required("SITE_BUCKET"));
+            AppConfig.Required("SITE_BUCKET"),
+            log,
+            cancellationToken);
     }
 }
