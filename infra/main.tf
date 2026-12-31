@@ -249,13 +249,16 @@ resource "aws_lambda_event_source_mapping" "worker_sqs" {
 }
 
 # ---------------------------------------------------------------------------
-# Weekly reconcile (self-healing for missed webhooks)
+# Scheduled reconcile (self-healing for missed webhooks). Every 6 days,
+# not 7: the staleness alarm below needs a day of slack inside its
+# 7-day CloudWatch evaluation cap (see publish_stale). Resource names
+# keep "weekly" so Terraform updates the rule in place, not recreate it.
 # ---------------------------------------------------------------------------
 
 resource "aws_cloudwatch_event_rule" "weekly_reconcile" {
   name                = "${var.project}-weekly-reconcile"
   description         = "Reconcile all activities from Strava and republish strava.json"
-  schedule_expression = "rate(7 days)"
+  schedule_expression = "rate(6 days)"
 }
 
 resource "aws_cloudwatch_event_target" "weekly_reconcile" {
@@ -308,8 +311,14 @@ resource "aws_cloudwatch_metric_alarm" "dlq_not_empty" {
 }
 
 # The worker logs STRAVA_SYNC_HEARTBEAT after every successful publish or
-# reconcile. The weekly reconcile guarantees at least one heartbeat a
-# week, so eight silent days means the pipeline is broken, not quiet.
+# reconcile. CloudWatch caps alarm evaluation at one week
+# (evaluation_periods * period <= 604800 for period >= 3600), so the
+# original 8 x 1-day alarm was rejected by PutMetricAlarm. 7 x 1-day is
+# the longest window allowed; the reconcile runs every 6 days so a
+# healthy pipeline always heartbeats inside that window, and seven
+# consecutive silent days means broken, not quiet. Tradeoff vs the
+# original design: detection is ~7 days after the last heartbeat
+# instead of 8, paid for with one extra reconcile a month.
 resource "aws_cloudwatch_log_metric_filter" "heartbeat" {
   name           = "${var.project}-heartbeat"
   log_group_name = aws_cloudwatch_log_group.worker.name
@@ -325,13 +334,13 @@ resource "aws_cloudwatch_log_metric_filter" "heartbeat" {
 
 resource "aws_cloudwatch_metric_alarm" "publish_stale" {
   alarm_name          = "${var.project}-publish-stale"
-  alarm_description   = "No successful strava.json publish or reconcile for 8 days."
+  alarm_description   = "No successful strava.json publish or reconcile for 7 days."
   namespace           = "StravaSync"
   metric_name         = "PublishHeartbeat"
   statistic           = "Sum"
   period              = 86400
-  evaluation_periods  = 8
-  datapoints_to_alarm = 8
+  evaluation_periods  = 7
+  datapoints_to_alarm = 7
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"

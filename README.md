@@ -26,7 +26,7 @@ DynamoDB (one item per activity)     SSM SecureString (client id, secret, refres
      ▼
 S3  s3://<site-bucket>/strava.json  ──▶  fitness + runner card text on yashchhikara.com
 
-EventBridge (weekly) ──▶ Worker Lambda reconcile: reload everything from
+EventBridge (every 6 days) ──▶ Worker Lambda reconcile: reload everything from
 Strava, delete anything Strava no longer returns, republish.
 ```
 
@@ -38,7 +38,7 @@ Strava, delete anything Strava no longer returns, republish.
 | `src/StravaSync.Webhook` | Public webhook Lambda: handshake (GET), events (POST) → SQS |
 | `src/StravaSync.Worker` | SQS Lambda: Strava API client (token refresh), DynamoDB store, S3 publisher |
 | `tests/StravaSync.Tests` | NUnit tests: core logic, event flow, API client, store mapping, webhook paths |
-| `infra/` | Terraform: Function URL, Lambdas, SQS + DLQ, DynamoDB, IAM, alarms, weekly schedule |
+| `infra/` | Terraform: Function URL, Lambdas, SQS + DLQ, DynamoDB, IAM, alarms, reconcile schedule |
 | `scripts/strava_oauth.py` | One-time helper: Strava login → refresh token |
 | `.github/workflows/deploy.yml` | Test, publish, `terraform apply`, register webhook, optional backfill |
 
@@ -59,12 +59,12 @@ Strava, delete anything Strava no longer returns, republish.
 Things that break in a webhook → queue → store → publish pipeline, and how this one handles them:
 
 - **Out-of-order and duplicate events.** SQS is at-least-once and unordered. Every store write is stamped with the webhook `event_time`; an event older than the last write for that activity is ignored, and deletes leave a tombstone so a redelivered create cannot resurrect a deleted activity. A redelivery of the same event re-applies idempotently.
-- **Deleted or private activities.** A create/update whose GET answers 404 (deleted, or made private) removes the activity from the store, so it leaves the public site. The weekly reconcile also diffs ids and deletes anything Strava no longer returns — the store can genuinely be rebuilt from Strava.
+- **Deleted or private activities.** A create/update whose GET answers 404 (deleted, or made private) removes the activity from the store, so it leaves the public site. The scheduled reconcile also diffs ids and deletes anything Strava no longer returns — the store can genuinely be rebuilt from Strava.
 - **Publish once per batch.** A batch of 10 applies all 10 records, then does one store read and one S3 write. The write is skipped entirely when the published file already carries the same content (ignoring `updated_at`); reconcile always writes, so `updated_at` doubles as a heartbeat.
 - **Refresh-token rotation.** Strava rotates the refresh token on every refresh, so concurrent containers refreshing with the same token could invalidate each other. The access token is persisted in SSM (`/strava-sync/access-token` + expiry) and reused while it has >5 minutes of validity, so cold starts normally skip refreshing entirely; when a refresh is needed it runs under a DynamoDB conditional-write lock (owner + 30s expiry, bounded wait, steal after expiry) and re-reads the stored tokens under the lock before refreshing. Reserved concurrency would also serialise this, but the account's Lambda concurrency limit is too low to reserve any — an earlier deploy failed on exactly that, which is why the lock exists.
 - **Rate limits and permanent errors.** 429/5xx retry a few times honouring `Retry-After`, then fall back to SQS redelivery. Other 4xx answers are acknowledged after logging instead of burning receives into the DLQ. The HTTP timeout (15s) sits well inside the Lambda timeout (60s).
 - **Pagination cap.** Reconcile fails loudly if Strava returns a full page at the cap instead of silently truncating (which would make reconcile delete the "missing" activities).
-- **Alarms.** A message landing in the DLQ alarms immediately. The worker logs a heartbeat after every successful publish/reconcile; eight silent days alarm as "publish stale" (the weekly reconcile guarantees a heartbeat, so silence means broken, not quiet). Both go to an SNS topic; set the `ALERT_EMAIL` secret to receive them (one confirmation click required).
+- **Alarms.** A message landing in the DLQ alarms immediately. The worker logs a heartbeat after every successful publish/reconcile; seven silent days alarm as "publish stale" (CloudWatch caps alarm evaluation at one week, so the reconcile runs every 6 days to guarantee a heartbeat inside that window; silence means broken, not quiet). Both go to an SNS topic; set the `ALERT_EMAIL` secret to receive them (one confirmation click required).
 - **Privacy.** Activity names are never stored — they can contain locations and people, and nothing displays them.
 - **Deploys.** One at a time (workflow concurrency group) and Terraform state locking is never disabled. Known follow-up: move from long-lived AWS access keys to GitHub Actions OIDC; that needs an IAM role with a GitHub trust policy created in AWS first, so it is deliberately not half-done here.
 
@@ -115,7 +115,7 @@ Then run **Deploy** (Actions → Deploy → Run workflow) with **reconcile = tru
 After that:
 
 - New, edited or deleted activities arrive through the webhook within seconds.
-- A weekly EventBridge schedule reconciles everything from Strava, so missed webhooks heal themselves.
+- An EventBridge schedule reconciles every 6 days everything from Strava, so missed webhooks heal themselves.
 - To reload everything on demand, run **Deploy** again with **reconcile = true**, or:
 
 ```bash

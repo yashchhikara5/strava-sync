@@ -11,7 +11,7 @@ namespace StravaSync.Worker;
 /// <summary>
 /// SQS-triggered worker. Each message is one Strava webhook event; the
 /// batch is applied first and strava.json is published once at the end.
-/// An invoke with no SQS records (manual, or the weekly EventBridge
+/// An invoke with no SQS records (manual, or the scheduled EventBridge
 /// schedule) reconciles everything from Strava.
 /// </summary>
 public class Function

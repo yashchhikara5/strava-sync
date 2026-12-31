@@ -139,7 +139,7 @@ public sealed class EventProcessor
     /// <summary>
     /// Full sync from Strava: upsert everything Strava returns, delete
     /// (tombstone) anything in the store Strava no longer returns, then
-    /// publish. Runs weekly on a schedule as self-healing for missed
+    /// publish. Runs on a schedule (every 6 days) as self-healing for missed
     /// webhooks, and on demand for backfill. Writes are stamped with the
     /// reconcile time, so webhook events older than the reconcile that
     /// arrive late are ignored; anything they described is already in the
