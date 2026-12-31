@@ -10,9 +10,9 @@ on:
         type: boolean
         default: false
       lock_timeout:
-        description: "Seconds to wait for a Terraform state lock. 0 means fail fast."
+        description: "Seconds to wait for a Terraform state lock."
         type: string
-        default: "0"
+        default: "300"
       retry_attempts:
         description: "Retries when an update is in progress. 0 means fail fast."
         type: string
@@ -20,6 +20,11 @@ on:
 
 permissions:
   contents: read
+
+# One deploy at a time: overlapping applies are how state gets corrupted.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -30,9 +35,7 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       TF_VAR_aws_region: ${{ secrets.AWS_REGION }}
       TF_VAR_site_bucket: ${{ secrets.SITE_BUCKET }}
-      TF_VAR_strava_client_id: ${{ secrets.STRAVA_CLIENT_ID }}
-      TF_VAR_strava_client_secret: ${{ secrets.STRAVA_CLIENT_SECRET }}
-      TF_VAR_strava_refresh_token: ${{ secrets.STRAVA_REFRESH_TOKEN }}
+      TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
       TF_VAR_strava_athlete_id: ${{ secrets.STRAVA_ATHLETE_ID }}
       TF_VAR_strava_verify_token: ${{ secrets.STRAVA_VERIFY_TOKEN }}
       TF_VAR_webhook_zip: ${{ github.workspace }}/webhook.zip
@@ -125,17 +128,12 @@ jobs:
             "aws_ssm_parameter.refresh_token"; do
             if terraform -chdir=infra state list "${ADDR}" >/dev/null 2>&1; then
               echo "Removing stale state address: ${ADDR}"
-              terraform -chdir=infra state rm -lock=false "${ADDR}" || exit 1
+              terraform -chdir=infra state rm "${ADDR}" || exit 1
             fi
           done
-          LOCK_TIMEOUT="${LOCK_TIMEOUT:-0}"
+          LOCK_TIMEOUT="${LOCK_TIMEOUT:-300}"
           LATEST_RETRY_ATTEMPTS="${LATEST_RETRY_ATTEMPTS:-0}"
-          APPLY_ARGS=(-input=false -auto-approve)
-          if [ "${LOCK_TIMEOUT}" = "0" ]; then
-            APPLY_ARGS+=(-lock=false)
-          else
-            APPLY_ARGS+=(-lock-timeout="${LOCK_TIMEOUT}s")
-          fi
+          APPLY_ARGS=(-input=false -auto-approve -lock-timeout="${LOCK_TIMEOUT}s")
 
           for attempt in $(seq 1 $((LATEST_RETRY_ATTEMPTS + 1))); do
             if terraform -chdir=infra apply "${APPLY_ARGS[@]}"; then
