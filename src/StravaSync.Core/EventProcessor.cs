@@ -5,8 +5,9 @@ namespace StravaSync.Core;
 /// card text once. SQS is at-least-once and unordered, so every write is
 /// stamped with the webhook event time and older events are ignored;
 /// deletes leave tombstones so a redelivered create cannot resurrect an
-/// activity. The worker Lambda runs with reserved concurrency 1, so
-/// applies and publishes never race each other.
+/// activity. Concurrent containers are safe: applies are idempotent and
+/// event-time ordered, and a publish is derived from the whole store, so
+/// last-writer-wins still lands on the same payload.
 /// </summary>
 public sealed class EventProcessor
 {

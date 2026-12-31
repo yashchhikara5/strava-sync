@@ -72,11 +72,12 @@
         "lambda:DeleteAlias",
         "lambda:UpdateFunctionConfiguration",
         "lambda:GetFunctionConfiguration",
-        "lambda:PutFunctionConcurrency",
         "lambda:PublishVersion",
         "lambda:ListAliases",
         "lambda:ListEventSourceMappings",
-        "lambda:GetEventSourceMapping"
+        "lambda:GetEventSourceMapping",
+        "lambda:GetFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency"
       ],
       "Resource": "*"
     },

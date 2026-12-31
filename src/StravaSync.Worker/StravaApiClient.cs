@@ -14,11 +14,14 @@ namespace StravaSync.Worker;
 /// non-retryable so the caller can drop the message instead of letting it
 /// burn SQS receives into the DLQ.
 ///
-/// The access token lives in memory only, so a cold start refreshes (and
-/// rotates) the refresh token. That is safe because the worker Lambda runs
-/// with reserved concurrency 1: two containers can never refresh with the
-/// same token at once. Do not raise that concurrency without persisting
-/// the access token first.
+/// The access token is persisted (SSM) next to the refresh token, so a
+/// cold start normally reuses it while it still has validity left. When a
+/// refresh is needed it runs under a DynamoDB conditional-write lock:
+/// Strava rotates the refresh token on every refresh, and without the
+/// lock two concurrent containers could refresh with the same token and
+/// invalidate each other. (Reserved concurrency 1 would also serialise
+/// this, but the account's Lambda concurrency limit is too low to
+/// reserve any.)
 /// </summary>
 public sealed class StravaApiClient : IStravaClient
 {
@@ -32,13 +35,13 @@ public sealed class StravaApiClient : IStravaClient
     private readonly HttpClient _http;
     private readonly string _clientId;
     private readonly string _clientSecret;
-    private readonly Func<string, CancellationToken, Task> _saveRefreshToken;
+    private readonly ITokenStore _tokens;
+    private readonly IRefreshLock _refreshLock;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly int _pageSize;
     private readonly int _maxPages;
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
 
-    private string _refreshToken;
     private string? _accessToken;
     private DateTimeOffset _expiresAt = DateTimeOffset.MinValue;
 
@@ -46,8 +49,8 @@ public sealed class StravaApiClient : IStravaClient
         HttpClient http,
         string clientId,
         string clientSecret,
-        string refreshToken,
-        Func<string, CancellationToken, Task> saveRefreshToken,
+        ITokenStore tokens,
+        IRefreshLock refreshLock,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         int pageSize = DefaultPageSize,
         int maxPages = DefaultMaxPages)
@@ -55,8 +58,8 @@ public sealed class StravaApiClient : IStravaClient
         _http = http;
         _clientId = clientId;
         _clientSecret = clientSecret;
-        _refreshToken = refreshToken;
-        _saveRefreshToken = saveRefreshToken;
+        _tokens = tokens;
+        _refreshLock = refreshLock;
         _delay = delay ?? Task.Delay;
         _pageSize = pageSize;
         _maxPages = maxPages;
@@ -170,56 +173,133 @@ public sealed class StravaApiClient : IStravaClient
         return _http.SendAsync(request, cancellationToken);
     }
 
+    // Reuse a stored access token while it has this much validity left.
+    private static readonly TimeSpan ReuseMargin = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan LockTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(20);
+
+    private bool AccessTokenUsable =>
+        _accessToken is not null && DateTimeOffset.UtcNow < _expiresAt - ReuseMargin;
+
     private async Task<string> GetAccessTokenAsync(bool forceRefresh, CancellationToken cancellationToken)
     {
-        if (!forceRefresh && _accessToken is not null && DateTimeOffset.UtcNow < _expiresAt)
+        if (!forceRefresh && AccessTokenUsable)
         {
-            return _accessToken;
+            return _accessToken!;
         }
 
         await _tokenLock.WaitAsync(cancellationToken);
         try
         {
-            if (!forceRefresh && _accessToken is not null && DateTimeOffset.UtcNow < _expiresAt)
+            if (!forceRefresh && AccessTokenUsable)
             {
-                return _accessToken;
+                return _accessToken!;
             }
 
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            // Cold start: another container may already have refreshed and
+            // persisted a still-valid access token. Reuse it instead of
+            // rotating the refresh token again.
+            var stored = await _tokens.LoadAsync(cancellationToken);
+            if (StoredAccessUsable(stored, forceRefresh))
             {
-                ["client_id"] = _clientId,
-                ["client_secret"] = _clientSecret,
-                ["grant_type"] = "refresh_token",
-                ["refresh_token"] = _refreshToken,
-            });
-            using var response = await _http.PostAsync(TokenUrl, form, cancellationToken);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                // Status only: the body can echo request details, and this
-                // message ends up in logs.
-                throw new StravaApiException(
-                    (int)response.StatusCode,
-                    $"Strava token refresh failed: {(int)response.StatusCode} {response.ReasonPhrase}");
+                Adopt(stored);
+                return _accessToken!;
             }
 
-            var token = JsonSerializer.Deserialize<TokenResponse>(body, Json)
-                ?? throw new InvalidOperationException("Strava token refresh returned no body");
-
-            if (!string.IsNullOrEmpty(token.RefreshToken) && token.RefreshToken != _refreshToken)
+            var owner = Guid.NewGuid().ToString("N");
+            var waited = TimeSpan.Zero;
+            while (!await _refreshLock.TryAcquireAsync(owner, LockTtl, cancellationToken))
             {
-                _refreshToken = token.RefreshToken;
-                await _saveRefreshToken(_refreshToken, cancellationToken);
+                if (waited >= LockWait)
+                {
+                    // The holder did not finish in time. Fail retryable so
+                    // SQS redelivers rather than refreshing unlocked.
+                    throw new StravaApiException(
+                        503, "Strava token refresh lock is held by another container");
+                }
+
+                await _delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                waited += TimeSpan.FromMilliseconds(500);
+
+                // The holder may have finished and persisted a fresh
+                // access token while we waited; use it, do not refresh.
+                stored = await _tokens.LoadAsync(cancellationToken);
+                if (StoredAccessUsable(stored, forceRefresh))
+                {
+                    Adopt(stored);
+                    return _accessToken!;
+                }
             }
 
-            _accessToken = token.AccessToken;
-            _expiresAt = DateTimeOffset.FromUnixTimeSeconds(token.ExpiresAt).AddSeconds(-60);
-            return _accessToken;
+            try
+            {
+                // Re-read under the lock: the previous holder may have
+                // refreshed while we waited.
+                stored = await _tokens.LoadAsync(cancellationToken);
+                if (StoredAccessUsable(stored, forceRefresh))
+                {
+                    Adopt(stored);
+                    return _accessToken!;
+                }
+
+                return await RefreshAsync(stored.RefreshToken, cancellationToken);
+            }
+            finally
+            {
+                await _refreshLock.ReleaseAsync(owner, cancellationToken);
+            }
         }
         finally
         {
             _tokenLock.Release();
         }
+    }
+
+    private bool StoredAccessUsable(StoredTokens stored, bool forceRefresh) =>
+        stored.AccessToken is not null &&
+        DateTimeOffset.UtcNow < stored.AccessExpiresAt - ReuseMargin &&
+        // After a 401 the stored token only helps if it is not the one
+        // Strava just rejected.
+        (!forceRefresh || stored.AccessToken != _accessToken);
+
+    private void Adopt(StoredTokens stored)
+    {
+        _accessToken = stored.AccessToken;
+        _expiresAt = stored.AccessExpiresAt;
+    }
+
+    private async Task<string> RefreshAsync(string refreshToken, CancellationToken cancellationToken)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = _clientId,
+            ["client_secret"] = _clientSecret,
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = refreshToken,
+        });
+        using var response = await _http.PostAsync(TokenUrl, form, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            // Status only: the body can echo request details, and this
+            // message ends up in logs.
+            throw new StravaApiException(
+                (int)response.StatusCode,
+                $"Strava token refresh failed: {(int)response.StatusCode} {response.ReasonPhrase}");
+        }
+
+        var token = JsonSerializer.Deserialize<TokenResponse>(body, Json)
+            ?? throw new InvalidOperationException("Strava token refresh returned no body");
+
+        _accessToken = token.AccessToken;
+        _expiresAt = DateTimeOffset.FromUnixTimeSeconds(token.ExpiresAt);
+        await _tokens.SaveAsync(
+            new StoredTokens(
+                string.IsNullOrEmpty(token.RefreshToken) ? refreshToken : token.RefreshToken,
+                _accessToken,
+                _expiresAt),
+            cancellationToken);
+        return _accessToken;
     }
 
     private sealed record TokenResponse

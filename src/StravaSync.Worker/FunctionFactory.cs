@@ -24,8 +24,8 @@ public static class FunctionFactory
             http,
             secrets.ClientId,
             secrets.ClientSecret,
-            secrets.RefreshToken,
-            (newToken, ct) => SecretsProvider.SaveRefreshTokenAsync(ssm, newToken, ct));
+            new SsmTokenStore(ssm),
+            new DynamoRefreshLock(db, tableName));
 
         var store = new DynamoActivityStore(db, tableName);
         var publisher = new S3CardPublisher(s3, siteBucket);

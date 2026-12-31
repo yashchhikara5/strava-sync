@@ -54,8 +54,10 @@ resource "aws_sqs_queue" "events" {
 # ---------------------------------------------------------------------------
 # /strava-sync/client-id, /strava-sync/client-secret and
 # /strava-sync/refresh-token are created once, outside Terraform (see
-# README). The worker reads them at cold start and writes the rotated
-# refresh token back. Terraform deliberately does not read them: the
+# README). The worker reads them at cold start, writes the rotated
+# refresh token back, and creates /strava-sync/access-token plus
+# /strava-sync/access-token-expires-at on first refresh so cold starts
+# can reuse a still-valid access token. Terraform deliberately does not read them: the
 # values would otherwise sit in state and flow through CI for nothing.
 
 # ---------------------------------------------------------------------------
@@ -108,7 +110,7 @@ resource "aws_iam_role_policy_attachment" "worker_basic" {
 
 data "aws_iam_policy_document" "worker" {
   statement {
-    actions   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"]
+    actions   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
     resources = [aws_dynamodb_table.activities.arn]
   }
 
@@ -123,12 +125,18 @@ data "aws_iam_policy_document" "worker" {
       "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/client-id",
       "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/client-secret",
       "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/refresh-token",
+      "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/access-token",
+      "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/access-token-expires-at",
     ]
   }
 
   statement {
-    actions   = ["ssm:PutParameter"]
-    resources = ["arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/refresh-token"]
+    actions = ["ssm:PutParameter"]
+    resources = [
+      "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/refresh-token",
+      "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/access-token",
+      "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/strava-sync/access-token-expires-at",
+    ]
   }
 
   statement {
@@ -213,10 +221,12 @@ resource "aws_lambda_function" "worker" {
   source_code_hash = filebase64sha256(var.worker_zip)
   timeout          = 60
   memory_size      = 512
-  # One worker at a time: applies/publishes never race, and two containers
-  # can never refresh (and rotate) the Strava refresh token concurrently.
-  # Volume is a few events a week plus the weekly reconcile.
-  reserved_concurrent_executions = 1
+  # No reserved concurrency: the account's Lambda concurrency limit is
+  # too low to reserve any (apply fails below the unreserved minimum).
+  # Concurrent containers are safe anyway: applies are event-time
+  # stamped and idempotent, publishes are last-writer-wins on the same
+  # derived payload, and token refresh runs under a DynamoDB lock with
+  # the access token persisted in SSM (see TokenStore.cs).
 
   environment {
     variables = {

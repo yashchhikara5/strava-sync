@@ -16,7 +16,7 @@ Webhook Lambda (Function URL)
 SQS queue ──(3 failed receives)──▶ DLQ ──▶ CloudWatch alarm ──▶ SNS email
      │
      ▼
-Worker Lambda (SQS trigger, batch item failures, reserved concurrency 1)
+Worker Lambda (SQS trigger, batch item failures)
      │  apply the whole batch, then publish strava.json once
      │  delete / 404 event: tombstone the item
      │  create/update event: GET /activities/{id}, upsert item
@@ -61,7 +61,7 @@ Things that break in a webhook → queue → store → publish pipeline, and how
 - **Out-of-order and duplicate events.** SQS is at-least-once and unordered. Every store write is stamped with the webhook `event_time`; an event older than the last write for that activity is ignored, and deletes leave a tombstone so a redelivered create cannot resurrect a deleted activity. A redelivery of the same event re-applies idempotently.
 - **Deleted or private activities.** A create/update whose GET answers 404 (deleted, or made private) removes the activity from the store, so it leaves the public site. The weekly reconcile also diffs ids and deletes anything Strava no longer returns — the store can genuinely be rebuilt from Strava.
 - **Publish once per batch.** A batch of 10 applies all 10 records, then does one store read and one S3 write. The write is skipped entirely when the published file already carries the same content (ignoring `updated_at`); reconcile always writes, so `updated_at` doubles as a heartbeat.
-- **Refresh-token rotation.** Strava rotates the refresh token on every refresh and the access token is in-memory only, so concurrent containers could invalidate each other. The worker runs with reserved concurrency 1, which serialises refreshes (and publishes). Do not raise it without persisting the access token first.
+- **Refresh-token rotation.** Strava rotates the refresh token on every refresh, so concurrent containers refreshing with the same token could invalidate each other. The access token is persisted in SSM (`/strava-sync/access-token` + expiry) and reused while it has >5 minutes of validity, so cold starts normally skip refreshing entirely; when a refresh is needed it runs under a DynamoDB conditional-write lock (owner + 30s expiry, bounded wait, steal after expiry) and re-reads the stored tokens under the lock before refreshing. Reserved concurrency would also serialise this, but the account's Lambda concurrency limit is too low to reserve any — an earlier deploy failed on exactly that, which is why the lock exists.
 - **Rate limits and permanent errors.** 429/5xx retry a few times honouring `Retry-After`, then fall back to SQS redelivery. Other 4xx answers are acknowledged after logging instead of burning receives into the DLQ. The HTTP timeout (15s) sits well inside the Lambda timeout (60s).
 - **Pagination cap.** Reconcile fails loudly if Strava returns a full page at the cap instead of silently truncating (which would make reconcile delete the "missing" activities).
 - **Alarms.** A message landing in the DLQ alarms immediately. The worker logs a heartbeat after every successful publish/reconcile; eight silent days alarm as "publish stale" (the weekly reconcile guarantees a heartbeat, so silence means broken, not quiet). Both go to an SNS topic; set the `ALERT_EMAIL` secret to receive them (one confirmation click required).
@@ -71,7 +71,7 @@ Things that break in a webhook → queue → store → publish pipeline, and how
 ## Local development
 
 ```bash
-dotnet test                       # 61 NUnit tests
+dotnet test                       # 65 NUnit tests
 dotnet build
 ```
 

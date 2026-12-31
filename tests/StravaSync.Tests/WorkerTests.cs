@@ -35,28 +35,70 @@ public class StravaApiClientTests
         "\"distance\":10000,\"moving_time\":3000,\"total_elevation_gain\":85.5," +
         "\"start_date_local\":\"2026-12-23T07:00:00\",\"start_date\":\"2026-12-23T01:30:00Z\"}";
 
-    private (StravaApiClient Client, FakeHandler Handler, List<string> Saved, List<TimeSpan> Delays) Build(
-        int pageSize = 200, int maxPages = 20)
+    internal sealed class FakeTokenStore : ITokenStore
+    {
+        public StoredTokens Stored { get; set; } =
+            new("refresh-1", null, DateTimeOffset.MinValue);
+        public List<StoredTokens> Saved { get; } = new();
+
+        public Task<StoredTokens> LoadAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Stored);
+
+        public Task SaveAsync(StoredTokens tokens, CancellationToken cancellationToken)
+        {
+            Saved.Add(tokens);
+            Stored = tokens;
+            return Task.CompletedTask;
+        }
+    }
+
+    internal sealed class FakeRefreshLock : IRefreshLock
+    {
+        public bool Available { get; set; } = true;
+        public int Acquisitions { get; private set; }
+        public int Releases { get; private set; }
+
+        public Task<bool> TryAcquireAsync(string owner, TimeSpan ttl, CancellationToken cancellationToken)
+        {
+            if (Available)
+            {
+                Acquisitions++;
+            }
+
+            return Task.FromResult(Available);
+        }
+
+        public Task ReleaseAsync(string owner, CancellationToken cancellationToken)
+        {
+            Releases++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private (StravaApiClient Client, FakeHandler Handler, FakeTokenStore Tokens, List<TimeSpan> Delays) Build(
+        int pageSize = 200, int maxPages = 20, FakeTokenStore? tokens = null, FakeRefreshLock? refreshLock = null,
+        Action? onDelay = null)
     {
         var handler = new FakeHandler();
-        var saved = new List<string>();
+        tokens ??= new FakeTokenStore();
         var delays = new List<TimeSpan>();
         var client = new StravaApiClient(
             new HttpClient(handler),
             "client-id",
             "client-secret",
-            "refresh-1",
-            (token, _) => { saved.Add(token); return Task.CompletedTask; },
-            (wait, _) => { delays.Add(wait); return Task.CompletedTask; },
+            tokens,
+            refreshLock ?? new FakeRefreshLock(),
+            (wait, _) => { delays.Add(wait); onDelay?.Invoke(); return Task.CompletedTask; },
             pageSize,
             maxPages);
-        return (client, handler, saved, delays);
+        return (client, handler, tokens, delays);
     }
 
     [Test]
     public async Task Refreshes_token_and_persists_the_rotated_refresh_token()
     {
-        var (client, handler, saved, _) = Build();
+        var refreshLock = new FakeRefreshLock();
+        var (client, handler, tokens, _) = Build(refreshLock: refreshLock);
         handler.Responses.Enqueue(_ => Token());
         handler.Responses.Enqueue(_ => Json(ActivityJson));
 
@@ -64,7 +106,11 @@ public class StravaApiClientTests
 
         Assert.That(activity!.Id, Is.EqualTo(42));
         Assert.That(activity.TotalElevationGainMeters, Is.EqualTo(85.5));
-        Assert.That(saved, Is.EqualTo(new[] { "refresh-2" }));
+        Assert.That(tokens.Saved, Has.Count.EqualTo(1));
+        Assert.That(tokens.Saved[0].RefreshToken, Is.EqualTo("refresh-2"));
+        Assert.That(tokens.Saved[0].AccessToken, Is.EqualTo("access-1"));
+        Assert.That(refreshLock.Acquisitions, Is.EqualTo(1));
+        Assert.That(refreshLock.Releases, Is.EqualTo(1));
         Assert.That(handler.Requests[0], Does.Contain("oauth/token"));
     }
 
@@ -148,6 +194,78 @@ public class StravaApiClientTests
         var all = await client.GetAllActivitiesAsync(CancellationToken.None);
 
         Assert.That(all, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Stored_access_token_with_validity_left_is_reused_without_refreshing()
+    {
+        var tokens = new FakeTokenStore
+        {
+            Stored = new StoredTokens(
+                "refresh-1", "stored-access", DateTimeOffset.UtcNow.AddHours(3)),
+        };
+        var (client, handler, _, _) = Build(tokens: tokens);
+        handler.Responses.Enqueue(_ => Json(ActivityJson));
+
+        var activity = await client.GetActivityAsync(42, CancellationToken.None);
+
+        Assert.That(activity!.Id, Is.EqualTo(42));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        Assert.That(handler.Requests[0], Does.Not.Contain("oauth/token"));
+        Assert.That(tokens.Saved, Is.Empty);
+    }
+
+    [Test]
+    public async Task Stored_access_token_inside_reuse_margin_refreshes_under_lock()
+    {
+        var tokens = new FakeTokenStore
+        {
+            Stored = new StoredTokens(
+                "refresh-1", "nearly-expired", DateTimeOffset.UtcNow.AddMinutes(2)),
+        };
+        var (client, handler, _, _) = Build(tokens: tokens);
+        handler.Responses.Enqueue(_ => Token());
+        handler.Responses.Enqueue(_ => Json(ActivityJson));
+
+        var activity = await client.GetActivityAsync(42, CancellationToken.None);
+
+        Assert.That(activity!.Id, Is.EqualTo(42));
+        Assert.That(handler.Requests[0], Does.Contain("oauth/token"));
+        Assert.That(tokens.Saved[0].RefreshToken, Is.EqualTo("refresh-2"));
+    }
+
+    [Test]
+    public async Task Lock_held_by_another_container_waits_then_uses_its_stored_token()
+    {
+        // Another container holds the refresh lock and, while we wait,
+        // persists a fresh access token. We must use it, not refresh.
+        var tokens = new FakeTokenStore();
+        var refreshLock = new FakeRefreshLock { Available = false };
+        var (client, handler, _, delays) = Build(
+            tokens: tokens,
+            refreshLock: refreshLock,
+            onDelay: () => tokens.Stored = new StoredTokens(
+                "refresh-2", "other-containers-access", DateTimeOffset.UtcNow.AddHours(3)));
+        handler.Responses.Enqueue(_ => Json(ActivityJson));
+
+        var activity = await client.GetActivityAsync(42, CancellationToken.None);
+
+        Assert.That(activity!.Id, Is.EqualTo(42));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        Assert.That(handler.Requests[0], Does.Not.Contain("oauth/token"));
+        Assert.That(tokens.Saved, Is.Empty);
+        Assert.That(delays, Is.Not.Empty);
+    }
+
+    [Test]
+    public void Lock_item_is_keyed_outside_the_activities_partition()
+    {
+        var item = DynamoRefreshLock.LockItem("owner-1", expiresAtEpoch: 1234);
+
+        Assert.That(item["pk"].S, Is.EqualTo("locks"));
+        Assert.That(item["sk"].S, Is.EqualTo("strava-token-refresh"));
+        Assert.That(item["owner"].S, Is.EqualTo("owner-1"));
+        Assert.That(item["expiresAt"].N, Is.EqualTo("1234"));
     }
 }
 

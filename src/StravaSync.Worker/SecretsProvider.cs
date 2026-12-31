@@ -3,9 +3,12 @@ using Amazon.SimpleSystemsManagement.Model;
 
 namespace StravaSync.Worker;
 
-public sealed record StravaSecrets(string ClientId, string ClientSecret, string RefreshToken);
+public sealed record StravaSecrets(string ClientId, string ClientSecret);
 
-/// <summary>Reads the Strava connection secrets from SSM Parameter Store (SecureString).</summary>
+/// <summary>
+/// Reads the Strava app credentials from SSM Parameter Store
+/// (SecureString). The tokens live in <see cref="SsmTokenStore"/>.
+/// </summary>
 public static class SecretsProvider
 {
     public const string Prefix = "/strava-sync/";
@@ -19,7 +22,6 @@ public static class SecretsProvider
                 {
                     Prefix + "client-id",
                     Prefix + "client-secret",
-                    Prefix + "refresh-token",
                 },
                 WithDecryption = true,
             },
@@ -31,21 +33,7 @@ public static class SecretsProvider
                 ? value
                 : throw new InvalidOperationException($"SSM parameter {Prefix}{key} is missing");
 
-        return new StravaSecrets(Get("client-id"), Get("client-secret"), Get("refresh-token"));
+        return new StravaSecrets(Get("client-id"), Get("client-secret"));
     }
 
-    public static async Task SaveRefreshTokenAsync(
-        IAmazonSimpleSystemsManagement ssm, string refreshToken, CancellationToken cancellationToken = default)
-    {
-        // Strava rotates the refresh token on every token refresh; store the new one.
-        await ssm.PutParameterAsync(
-            new PutParameterRequest
-            {
-                Name = Prefix + "refresh-token",
-                Value = refreshToken,
-                Type = ParameterType.SecureString,
-                Overwrite = true,
-            },
-            cancellationToken);
-    }
 }
