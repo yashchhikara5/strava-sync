@@ -66,7 +66,7 @@ Things that break in a webhook → queue → store → publish pipeline, and how
 - **Pagination cap.** Reconcile fails loudly if Strava returns a full page at the cap instead of silently truncating (which would make reconcile delete the "missing" activities).
 - **Alarms.** A message landing in the DLQ alarms immediately. The worker logs a heartbeat after every successful publish/reconcile; seven silent days alarm as "publish stale" (CloudWatch caps alarm evaluation at one week, so the reconcile runs every 6 days to guarantee a heartbeat inside that window; silence means broken, not quiet). Both go to an SNS topic; set the `ALERT_EMAIL` secret to receive them (one confirmation click required).
 - **Privacy.** Activity names are never stored — they can contain locations and people, and nothing displays them.
-- **Deploys.** One at a time (workflow concurrency group) and Terraform state locking is never disabled. Known follow-up: move from long-lived AWS access keys to GitHub Actions OIDC; that needs an IAM role with a GitHub trust policy created in AWS first, so it is deliberately not half-done here.
+- **Deploys.** One at a time (workflow concurrency group) and Terraform state locking is never disabled. Known follow-up, in progress: move from long-lived AWS access keys to GitHub Actions OIDC. The runbook is [docs/OIDC-MIGRATION.md](docs/OIDC-MIGRATION.md) — the IAM role with a GitHub trust policy has to be created in AWS first, so deploys still use the access key until that bootstrap and the workflow change land; it is deliberately not half-done here.
 
 ## Local development
 
